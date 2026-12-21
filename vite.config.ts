@@ -54,7 +54,10 @@ export default defineConfig(({ mode, isSsrBuild }) => {
 
   return {
     server: {
-      host: "::",
+      // Localhost only: Vite 5's dev server can be abused from the network
+      // (GHSA-p4f5-76q4-ffq7). Set HOST=0.0.0.0 to test on a phone on a
+      // trusted network.
+      host: env.HOST || "localhost",
       port: Number(env.PORT) || 8080,
     },
     plugins: [
