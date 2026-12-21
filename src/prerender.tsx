@@ -2,7 +2,7 @@
 // vite.config.ts) to render the landing page to static HTML, so search
 // engines and AI crawlers that don't run JavaScript still see its content.
 import { renderToString } from "react-dom/server";
-import { StaticRouter } from "react-router-dom/server";
+import { StaticRouter } from "react-router-dom";
 import { HelmetProvider, type HelmetServerState } from "react-helmet-async";
 import { LandingContent } from "@/components/landing/LandingContent";
 
