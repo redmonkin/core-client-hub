@@ -1,4 +1,4 @@
-import { getPdfBase64 } from '@/lib/pdf-export';
+import { getPdfBase64, type PdfBranding } from '@/lib/pdf-export';
 import { ProposalData, replacePlaceholders } from '@/lib/proposal-utils';
 
 /**
@@ -9,13 +9,14 @@ import { ProposalData, replacePlaceholders } from '@/lib/proposal-utils';
 export async function contractPdfAttachment(
   templateContent: string | null | undefined,
   data: ProposalData,
+  branding?: PdfBranding | null,
 ): Promise<{ filename: string; content: string } | null> {
   if (!templateContent) return null;
   try {
-    const content = await getPdfBase64(replacePlaceholders(templateContent, data, false));
     // "Retainer contract - Northwind Traders.pdf"; titles like "Annual
     // Maintenance Contract" already say so.
     const title = /contract/i.test(data.title) ? data.title : `${data.title} contract`.trim();
+    const content = await getPdfBase64(replacePlaceholders(templateContent, data, false), { branding, title });
     const name = [title, data.companyName].filter(Boolean).join(' - ');
     return { filename: `${name}.pdf`, content };
   } catch (error) {

@@ -293,7 +293,9 @@ export function replacePlaceholders(content: string, data: ProposalData, highlig
       : '',
   };
 
-  let result = content;
+  // Templates often type the currency before the total ("₹{{totalAmount}}"),
+  // but the total is already formatted with it.
+  let result = totalAmount.includes('₹') ? content.replace(/₹\s*(\{\{totalAmount\}\})/g, '$1') : content;
   for (const [placeholder, value] of Object.entries(placeholderMap)) {
     const escaped = placeholder.replace(/[{}]/g, '\\$&');
     // Function replacers so a "$&" or "$1" in a value is inserted literally.
