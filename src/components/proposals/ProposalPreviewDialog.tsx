@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
+import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
 import DOMPurify from 'dompurify';
 import { asBlob } from 'html-docx-js-typescript';
 import {
@@ -33,6 +36,17 @@ export function ProposalPreviewDialog({
   proposalData,
 }: ProposalPreviewDialogProps) {
   const [isExporting, setIsExporting] = useState(false);
+  const { workspaceUserId } = useWorkspaceUser();
+  // Same cache entry as the invoices page.
+  const { data: branding } = useQuery({
+    queryKey: ['branding-settings', workspaceUserId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('branding_settings').select('*').eq('user_id', workspaceUserId!).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    enabled: open && !!workspaceUserId,
+  });
   const [isExportingDocx, setIsExportingDocx] = useState(false);
 
   if (!template) return null;
@@ -45,7 +59,16 @@ export function ProposalPreviewDialog({
     try {
       const pdfContent = replacePlaceholders(template.content, proposalData, false);
       const filename = `${proposalData.title.replace(/[^a-z0-9]/gi, '_')}_proposal.pdf`;
-      await exportToPdf(pdfContent, filename);
+      await exportToPdf(pdfContent, filename, {
+        title: proposalData.title,
+        branding: branding && {
+          companyName: branding.company_name,
+          logoUrl: branding.company_logo_url,
+          primaryColor: branding.primary_color,
+          website: branding.website_url,
+          email: branding.support_email,
+        },
+      });
       toast.success('PDF downloaded successfully', { id: toastId });
     } catch (error: any) {
       console.error('Error generating PDF:', error);

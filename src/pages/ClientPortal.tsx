@@ -648,7 +648,16 @@ export default function ClientPortal() {
     const toastId = toast.loading('Generating PDF...');
     try {
       const filename = `${proposal.title.replace(/[^a-z0-9]/gi, '_')}_proposal.pdf`;
-      await exportToPdf(renderedContent, filename);
+      await exportToPdf(renderedContent, filename, {
+        title: proposal.title,
+        branding: branding && {
+          companyName: branding.company_name,
+          logoUrl: branding.company_logo_url,
+          primaryColor: branding.primary_color,
+          website: branding.website_url,
+          email: branding.support_email,
+        },
+      });
       toast.success('PDF downloaded successfully', { id: toastId });
     } catch (error: any) {
       console.error('Error generating PDF:', error);

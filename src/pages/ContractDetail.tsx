@@ -384,7 +384,7 @@ export default function ContractDetail() {
 
       const { data: brandingData } = await supabase
         .from('branding_settings')
-        .select('support_email, company_name')
+        .select('support_email, company_name, company_logo_url, primary_color, website_url')
         .eq('user_id', user?.id)
         .maybeSingle();
 
@@ -397,7 +397,7 @@ export default function ContractDetail() {
       // The contract as the client will see it, so they have a copy on file.
       const pdfData = buildPreviewData();
       const pdfAttachment = pdfData
-        ? await contractPdfAttachment(getContractTemplate()?.content, pdfData)
+        ? await contractPdfAttachment(getContractTemplate()?.content, pdfData, { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email })
         : null;
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
