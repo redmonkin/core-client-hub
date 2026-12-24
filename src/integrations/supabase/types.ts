@@ -14,6 +14,58 @@ export type Database = {
   }
   public: {
     Tables: {
+      amc_rates: {
+        Row: {
+          contract_id: string
+          extra_hour_rate: number
+          user_id: string
+        }
+        Insert: {
+          contract_id: string
+          extra_hour_rate: number
+          user_id: string
+        }
+        Update: {
+          contract_id?: string
+          extra_hour_rate?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amc_rates_contract_id_fkey"
+            columns: ["contract_id"]
+            isOneToOne: true
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      amc_terms: {
+        Row: {
+          contract_id: string
+          included_hours: number
+          user_id: string
+        }
+        Insert: {
+          contract_id: string
+          included_hours: number
+          user_id: string
+        }
+        Update: {
+          contract_id?: string
+          included_hours?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amc_terms_contract_id_fkey"
+            columns: ["contract_id"]
+            isOneToOne: true
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       branding_settings: {
         Row: {
           accent_color: string | null
@@ -1708,11 +1760,13 @@ export type Database = {
       timesheets: {
         Row: {
           assignee_user_id: string | null
+          billing: string
           created_at: string
           date: string
           due_date: string | null
           duration: number | null
           id: string
+          invoice_id: string | null
           notes: string | null
           owner: string
           project_id: string | null
@@ -1723,11 +1777,13 @@ export type Database = {
         }
         Insert: {
           assignee_user_id?: string | null
+          billing?: string
           created_at?: string
           date?: string
           due_date?: string | null
           duration?: number | null
           id?: string
+          invoice_id?: string | null
           notes?: string | null
           owner: string
           project_id?: string | null
@@ -1738,11 +1794,13 @@ export type Database = {
         }
         Update: {
           assignee_user_id?: string | null
+          billing?: string
           created_at?: string
           date?: string
           due_date?: string | null
           duration?: number | null
           id?: string
+          invoice_id?: string | null
           notes?: string | null
           owner?: string
           project_id?: string | null
@@ -1752,6 +1810,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "timesheets_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "timesheets_project_id_fkey"
             columns: ["project_id"]
@@ -1930,6 +1995,22 @@ export type Database = {
           client_id: string
           project_id: string | null
         }[]
+      }
+      create_extra_hours_invoice: {
+        Args: {
+          _client_id: string
+          _contract_id: string
+          _cost_breakdown: string
+          _due_date: string
+          _invoice_number?: string
+          _issued_date: string
+          _notes: string
+          _payment_terms: string
+          _project_id: string
+          _task_ids: string[]
+          _total_amount: number
+        }
+        Returns: string
       }
       create_invoice: {
         Args: {

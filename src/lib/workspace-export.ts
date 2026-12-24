@@ -18,6 +18,8 @@ const OWNER_TABLES = [
   "proposals",
   "proposal_status_history",
   "contracts",
+  "amc_terms",
+  "amc_rates",
   "contract_status_history",
   "invoices",
   "invoice_items",
@@ -43,6 +45,9 @@ const CHILD_TABLES = [
 
 // Access tokens and password hashes for client links are deliberately left out.
 
+/** Tables whose key is their parent's id. */
+const ID_COLUMNS: Record<string, string> = { lead_amounts: "lead_id", amc_terms: "contract_id", amc_rates: "contract_id" };
+
 const PAGE_SIZE = 1000;
 const ID_CHUNK = 100;
 
@@ -60,7 +65,7 @@ async function fetchAll(table: string, column: string, values: string[]): Promis
         .from(table)
         .select(amountKind ? DOCUMENT_COLUMNS[amountKind] : "*")
         .in(column, chunk)
-        .order(table === "lead_amounts" ? "lead_id" : "id", { ascending: true })
+        .order(ID_COLUMNS[table] ?? "id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
       if (error) throw new Error(`${table}: ${error.message}`);
       rows.push(...(amountKind ? await withAmounts(amountKind, data as { id: string }[]) : (data as Row[])));

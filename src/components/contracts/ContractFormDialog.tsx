@@ -27,6 +27,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
 import { toast } from 'sonner';
 import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
+import { AmcTermsFields } from '@/components/amcs/AmcTermsFields';
 
 interface ContractFormData {
   client_id: string;
@@ -43,6 +44,9 @@ interface ContractFormData {
   file_url?: string;
   file_name?: string;
   file_type?: string;
+  /** AMC terms, only asked for when creating. The contract page edits them later. */
+  included_hours?: string;
+  extra_hour_rate?: string;
 }
 
 interface Client {
@@ -350,6 +354,14 @@ export function ContractFormDialog({
                   </div>
 
                 </div>
+
+                {mode === 'create' && formData.contract_type === 'amc' && (
+                  <AmcTermsFields
+                    value={{ included_hours: formData.included_hours ?? '', extra_hour_rate: formData.extra_hour_rate ?? '' }}
+                    onChange={(terms) => setFormData({ ...formData, ...terms })}
+                    canViewFinancials={canViewFinancials}
+                  />
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">

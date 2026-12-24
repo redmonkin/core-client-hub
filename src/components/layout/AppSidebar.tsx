@@ -10,6 +10,7 @@ import {
   FileCode,
   ClipboardList,
   ListTodo,
+  CalendarCheck,
   Target,
   ChevronLeft,
   LogOut,
@@ -68,6 +69,7 @@ const menuGroups: { label?: string; items: MenuItem[] }[] = [
     label: 'Do the work',
     items: [
       { title: 'Projects', url: '/projects', icon: FolderKanban, module: 'projects' },
+      { title: 'AMCs', url: '/amcs', icon: CalendarCheck, module: 'contracts' },
       { title: 'Tasks', url: '/tasks', icon: ListTodo, module: 'timesheets' },
     ],
   },

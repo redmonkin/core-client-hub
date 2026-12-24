@@ -448,7 +448,10 @@ export function ProjectTimesheets({ projectId }: ProjectTimesheetsProps) {
                       aria-label={`Select ${ts.task}`}
                     />
                   </TableCell>
-                  <TableCell className="font-medium text-foreground">{ts.task}</TableCell>
+                  <TableCell className="font-medium text-foreground">
+                    {ts.task}
+                    {ts.billing === 'extra' && <Badge variant="outline" className="ml-2 whitespace-nowrap text-xs">Bill extra</Badge>}
+                  </TableCell>
                   <TableCell className="text-muted-foreground">{ts.owner}</TableCell>
                   <TableCell className="text-muted-foreground">
                     {ts.duration != null ? Number(ts.duration).toFixed(1) : '—'}

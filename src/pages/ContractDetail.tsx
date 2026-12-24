@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { ContractFormDialog } from '@/components/contracts/ContractFormDialog';
+import { AmcPanel } from '@/components/amcs/AmcPanel';
 import { ProposalPreviewDialog } from '@/components/proposals/ProposalPreviewDialog';
 import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
 import { documentPdfAttachment, fetchPdfBranding, uploadedContractAttachment } from '@/lib/document-pdf';
@@ -790,9 +791,11 @@ export default function ContractDetail() {
           </CardContent>
         </Card>
 
+        {contract.contract_type === 'amc' && <AmcPanel contractId={contract.id} />}
+
         {/* Recurring Invoices Card (AMC/retainer only) */}
         {['amc', 'retainer'].includes(contract.contract_type) && (
-          <Card className="lg:col-span-2">
+          <Card className={contract.contract_type === 'amc' ? 'lg:col-span-3' : 'lg:col-span-2'}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0">
               <CardTitle className="text-base flex items-center gap-2">
                 <Receipt className="h-4 w-4" />

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Search, FileSignature, MoreHorizontal, Calendar, Loader2, Pencil, Trash2, Eye, Copy, Send, LinkIcon, Users, FileText, RefreshCw, AlertTriangle, Ban } from "lucide-react";
 import { format, differenceInDays, differenceInCalendarDays } from "date-fns";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -59,6 +59,8 @@ import { ContractStatus } from "@/lib/types";
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from "@/lib/contract-portal-access";
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
 import { getContractExpiryInfo } from "@/lib/contract-alerts";
+import { renewalStart } from "@/lib/amc";
+import { saveAmcTerms } from "@/hooks/useAmcs";
 import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
 
 // "Aug 24 – Oct 28, 2026", but "Oct 28, 2026 – Oct 28, 2027" when the years differ.
@@ -101,6 +103,8 @@ type ContractFormData = {
   file_url?: string;
   file_name?: string;
   file_type?: string;
+  included_hours?: string;
+  extra_hour_rate?: string;
 };
 
 function computeValueFromCostBreakdown(costBreakdown: string | null): number {
@@ -232,6 +236,16 @@ export default function Contracts() {
         .select('id')
         .single();
       if (error) throw error;
+      if (contractData.contract_type === 'amc' && (contractData.included_hours || contractData.extra_hour_rate)) {
+        // The contract exists by now, so a failure here must not look like
+        // nothing was saved: a retry would create a second contract.
+        await saveAmcTerms(
+          data.id,
+          workspaceUserId!,
+          { included_hours: contractData.included_hours ?? '', extra_hour_rate: contractData.extra_hour_rate ?? '' },
+          canViewFinancials,
+        ).catch(() => toast.error("The contract was created, but its AMC hours weren't saved. Add them on the contract's page."));
+      }
       return data;
     },
     onSuccess: async (data, variables) => {
@@ -444,6 +458,57 @@ export default function Contracts() {
 
   // Duplicate state
   const [duplicateInitialData, setDuplicateInitialData] = useState<ContractFormData | undefined>(undefined);
+
+  // ?new=amc opens a blank AMC; ?renew=<id> drafts the next term of an AMC.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const newParam = searchParams.get('new');
+  const renewParam = searchParams.get('renew');
+  useEffect(() => {
+    if (!workspaceUserId || (newParam !== 'amc' && !renewParam)) return;
+    let cancelled = false;
+    (async () => {
+      if (renewParam) {
+        const { data } = await supabase
+          .from('contracts')
+          .select(`${DOCUMENT_COLUMNS.contracts}, amc_terms(included_hours), amc_rates(extra_hour_rate)`)
+          .eq('id', renewParam)
+          .maybeSingle();
+        const old = data as unknown as (Contract & {
+          amc_terms: { included_hours: number } | null;
+          amc_rates: { extra_hour_rate: number } | null;
+        }) | null;
+        const amounts = old ? await withAmounts('contracts', [old]).catch(() => null) : null;
+        if (cancelled) return;
+        if (!old || !amounts) {
+          toast.error("Couldn't open that contract");
+        } else {
+          setDuplicateInitialData({
+            client_id: old.client_id,
+            project_id: old.project_id || '',
+            contract_type: old.contract_type,
+            start_date: renewalStart(old),
+            end_date: '',
+            renewal_frequency: old.renewal_frequency,
+            status: 'draft',
+            scope_of_work: old.scope_of_work || '',
+            cost_breakdown: amounts[0].cost_breakdown || '',
+            template_id: old.template_id || '',
+            included_hours: old.amc_terms?.included_hours?.toString() ?? '',
+            extra_hour_rate: old.amc_rates?.extra_hour_rate?.toString() ?? '',
+          });
+          setIsDialogOpen(true);
+        }
+      } else {
+        setDuplicateInitialData({
+          client_id: '', project_id: '', contract_type: 'amc', start_date: '', end_date: '',
+          renewal_frequency: '1-year', status: 'draft', scope_of_work: '', cost_breakdown: '',
+        });
+        setIsDialogOpen(true);
+      }
+      setSearchParams({}, { replace: true });
+    })();
+    return () => { cancelled = true; };
+  }, [newParam, renewParam, workspaceUserId, setSearchParams]);
 
   const handleDuplicateContract = (contract: Contract) => {
     setDuplicateInitialData({

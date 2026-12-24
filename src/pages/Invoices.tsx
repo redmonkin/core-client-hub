@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import {
   Plus, Search, MoreHorizontal, Loader2, Pencil, Trash2, Send, LinkIcon,
   CheckCircle2, Download, FileText, Wallet, Ban, Eye, Copy, RefreshCw, Users, BellRing,
@@ -50,10 +50,8 @@ import { Expenses } from '@/components/invoices/Expenses';
 import { AccountsOverview } from '@/components/invoices/AccountsOverview';
 import { TransactionsLedger } from '@/components/invoices/TransactionsLedger';
 import { TaxDeductions } from '@/components/invoices/TaxDeductions';
-import {
-  buildInvoiceLineItemsHtml, getInvoiceTotalFromJson, formatInvoiceCurrency, numberToIndianWords,
-  createEmptyInvoiceLineItem, escapeInvoiceHtml,
-} from '@/lib/invoice-utils';
+import { buildInvoiceLineItemsHtml, getInvoiceTotalFromJson, formatInvoiceCurrency, numberToIndianWords, createEmptyInvoiceLineItem, escapeInvoiceHtml, buildDefaultInvoiceLineItems, parseInvoiceLineItems } from '@/lib/invoice-utils';
+import { summarizeAmc } from '@/lib/amc';
 import { exportToPdf, getPdfBase64 } from '@/lib/pdf-export';
 import { getOrCreateInvoicePortalAccess, regenerateInvoicePortalAccess, type PortalAccessResult } from '@/lib/invoice-portal-access';
 import { toast } from 'sonner';
@@ -163,6 +161,8 @@ export default function Invoices() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<InvoiceFormState>({ ...emptyForm });
+  // Extra AMC work on the invoice being created. Each line item carries its task's id.
+  const [extraWorkIds, setExtraWorkIds] = useState<string[]>([]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [sendingInvoice, setSendingInvoice] = useState<Invoice | null>(null);
@@ -309,12 +309,14 @@ export default function Invoices() {
 
   const openCreateDialog = () => {
     setEditingId(null);
+    setExtraWorkIds([]);
     setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview(), issued_date: todayIso(), due_date: addDays(todayIso(), 15) });
     setIsDialogOpen(true);
   };
 
   const openEditDialog = (invoice: Invoice) => {
     setEditingId(invoice.id);
+    setExtraWorkIds([]);
     setForm({
       invoice_number: invoice.invoice_number,
       client_id: invoice.client_id,
@@ -366,18 +368,73 @@ export default function Invoices() {
     }));
   };
 
+  // One line per piece of extra work on an AMC, at the AMC's rate.
+  const openExtraHoursInvoice = async (contractId: string) => {
+    const contract = contracts.find((c) => c.id === contractId);
+    if (!contract?.project_id) {
+      toast.error("Couldn't find the extra work for that AMC");
+      return;
+    }
+    const [work, rate] = await Promise.all([
+      supabase
+        .from('timesheets')
+        .select('id, project_id, task, owner, date, duration, status, billing, invoice_id')
+        .eq('project_id', contract.project_id)
+        .eq('billing', 'extra')
+        .eq('status', 'completed')
+        .is('invoice_id', null)
+        .order('date'),
+      supabase.from('amc_rates').select('extra_hour_rate').eq('contract_id', contractId).maybeSingle(),
+    ]);
+    const error = work.error ?? rate.error;
+    if (error) {
+      toast.error("Couldn't load the extra work: " + error.message);
+      return;
+    }
+    if (!rate.data) {
+      toast.error('Set a rate for extra hours on the AMC first');
+      return;
+    }
+    const { toInvoice } = summarizeAmc({ ...contract, status: '' }, work.data ?? [], null);
+    if (toInvoice.length === 0) {
+      toast.info('There is no extra work to invoice');
+      return;
+    }
+    const hourlyRate = Number(rate.data.extra_hour_rate);
+    setExtraWorkIds(toInvoice.map((w) => w.id));
+    setForm((prev) => ({
+      ...prev,
+      cost_breakdown: JSON.stringify({
+        ...buildDefaultInvoiceLineItems(),
+        items: toInvoice.map((w) => ({
+          ...createEmptyInvoiceLineItem(),
+          id: w.id,
+          name: w.task,
+          description: `Extra work, ${format(parseISO(w.date), 'd MMM yyyy')}`,
+          quantity: Number(w.duration),
+          unitPrice: hourlyRate,
+        })),
+      }),
+    }));
+    setIsDialogOpen(true);
+  };
+
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     const contractId = searchParams.get('contractId');
-    if (contractId && contracts.length > 0) {
-      setEditingId(null);
-      setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview() });
-      applyContractPrefill(contractId);
-      setIsDialogOpen(true);
+    // Wait for the settings too, or the suggested invoice number is wrong.
+    if (contractId && contracts.length > 0 && invoiceSettings !== undefined) {
+      const forExtraHours = searchParams.get('extraHours') === '1';
       setSearchParams({}, { replace: true });
+      setEditingId(null);
+      setExtraWorkIds([]);
+      setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview(), issued_date: todayIso(), due_date: addDays(todayIso(), 15) });
+      applyContractPrefill(contractId);
+      if (forExtraHours) openExtraHoursInvoice(contractId);
+      else setIsDialogOpen(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contracts]);
+  }, [contracts, invoiceSettings]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -412,7 +469,7 @@ export default function Invoices() {
       // Number allocation, the invoices insert, and the invoice_amounts insert
       // all happen atomically in one server-side function so a failure partway
       // through can't burn/skip an invoice number (see create_invoice migration).
-      const { data: invoiceId, error } = await supabase.rpc('create_invoice', {
+      const invoiceArgs = {
         _client_id: form.client_id,
         _project_id: form.project_id || null,
         _contract_id: form.contract_id || null,
@@ -423,7 +480,13 @@ export default function Invoices() {
         _cost_breakdown: form.cost_breakdown || null,
         _total_amount: canViewFinancials ? numericTotal : null,
         _invoice_number: form.invoice_number.trim(),
-      });
+      };
+      // Work whose line was taken off the invoice stays unbilled.
+      const lineIds = new Set(parseInvoiceLineItems(form.cost_breakdown).items.map((item) => item.id));
+      const billedWork = extraWorkIds.filter((id) => lineIds.has(id));
+      const { data: invoiceId, error } = billedWork.length > 0
+        ? await supabase.rpc('create_extra_hours_invoice', { ...invoiceArgs, _task_ids: billedWork })
+        : await supabase.rpc('create_invoice', invoiceArgs);
       if (error) {
         if (error.message?.includes('permission denied')) {
           throw new Error('You do not have permission to create invoices');
@@ -439,6 +502,8 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['invoice-amounts'] });
+      if (extraWorkIds.length > 0) queryClient.invalidateQueries({ queryKey: ['timesheets'] });
+      setExtraWorkIds([]);
       // create_invoice() advances invoice_settings.next_invoice_number
       // server-side -- refetch it so the next "New Invoice" dialog prefills
       // with the updated number instead of the one just used.
@@ -464,6 +529,7 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       setDeletingId(null);
+      queryClient.invalidateQueries({ queryKey: ['timesheets'] });
       toast.success('Invoice deleted');
     },
     onError: (error: Error) => toast.error('Failed to delete: ' + error.message),
@@ -619,6 +685,7 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       setVoidingId(null);
+      queryClient.invalidateQueries({ queryKey: ['timesheets'] });
       toast.success('Invoice voided');
     },
     onError: (error: Error) => toast.error('Failed to void invoice: ' + error.message),
