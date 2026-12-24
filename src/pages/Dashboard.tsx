@@ -16,6 +16,7 @@ import { ContractStatus } from '@/lib/types';
 import { getContractExpiryInfo } from '@/lib/contract-alerts';
 import { STATUS_LABELS, STATUS_STYLES, type TaskStatus } from '@/hooks/useTaskMutations';
 import { contractTypeLabel } from '@/lib/labels';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 
 export default function Dashboard() {
@@ -48,10 +49,10 @@ export default function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .order('updated_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('proposals', data);
     },
   });
 
@@ -61,10 +62,10 @@ export default function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('contracts')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.contracts)
         .order('updated_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('contracts', data);
     },
   });
 

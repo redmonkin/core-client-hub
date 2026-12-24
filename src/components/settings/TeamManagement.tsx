@@ -68,6 +68,7 @@ const ROLE_PRESET_MATRICES: Record<Exclude<AssignableRole, 'custom'>, Permission
 };
 
 const MODULE_LABELS: Record<PermissionModule, string> = {
+  leads: 'Leads',
   clients: 'Clients',
   projects: 'Projects',
   proposals: 'Proposals',

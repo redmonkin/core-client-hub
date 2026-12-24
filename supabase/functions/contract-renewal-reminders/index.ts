@@ -12,6 +12,13 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
+// Days before the end date a reminder goes out. The job runs daily, so matching
+// exact days avoids repeating the same email every morning.
+const REMINDER_DAYS = [30, 14, 7, 1];
+
+// A contract the client accepts stays "approved"; "active" is only set by hand.
+const LIVE_STATUSES = ["approved", "active", "pending-renewal"];
+
 const handler = async (req: Request): Promise<Response> => {
   // Handle CORS preflight requests
   if (req.method === "OPTIONS") {
@@ -35,10 +42,12 @@ const handler = async (req: Request): Promise<Response> => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Get contracts ending within the next 30 days
     const today = new Date();
-    const thirtyDaysFromNow = new Date(today);
-    thirtyDaysFromNow.setDate(thirtyDaysFromNow.getDate() + 30);
+    const reminderDates = REMINDER_DAYS.map((days) => {
+      const date = new Date(today);
+      date.setUTCDate(date.getUTCDate() + days);
+      return date.toISOString().split("T")[0];
+    });
 
     const { data: contracts, error: contractsError } = await supabase
       .from("contracts")
@@ -53,16 +62,15 @@ const handler = async (req: Request): Promise<Response> => {
         project_id,
         user_id
       `)
-      .eq("status", "active")
-      .gte("end_date", today.toISOString().split("T")[0])
-      .lte("end_date", thirtyDaysFromNow.toISOString().split("T")[0]);
+      .in("status", LIVE_STATUSES)
+      .in("end_date", reminderDates);
 
     if (contractsError) {
       console.error("Error fetching contracts:", contractsError);
       throw contractsError;
     }
 
-    console.log(`Found ${contracts?.length || 0} contracts expiring in the next 30 days`);
+    console.log(`Found ${contracts?.length || 0} contracts due a renewal reminder`);
 
     if (!contracts || contracts.length === 0) {
       return new Response(

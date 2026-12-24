@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Search, FileText, MoreHorizontal, Download, Loader2, Pencil, Trash2, Copy, Send, LinkIcon, Eye, Calendar, User, Users, RefreshCw, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -59,6 +59,8 @@ import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
 import { useTemplates, Template } from '@/hooks/useTemplates';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { differenceInCalendarDays } from 'date-fns';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
+import { documentPdfAttachment, fetchPdfBranding } from '@/lib/document-pdf';
 
 type ExpiryInfo = { kind: 'expired' | 'expiring'; days: number; label: string } | null;
 
@@ -133,7 +135,7 @@ const emptyProposal: ProposalFormData = {
 
 export default function Proposals() {
   const { user } = useAuth();
-  const { workspaceUserId, can, loading: permLoading } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials, can, loading: permLoading } = useWorkspaceUser();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProposalStatus | 'all'>('all');
@@ -144,6 +146,9 @@ export default function Proposals() {
   const [isSendDialogOpen, setIsSendDialogOpen] = useState(false);
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
   const [newProposal, setNewProposal] = useState(emptyProposal);
+  // Set when the proposal is being written for a lead (/proposals?lead=<id>).
+  const [newProposalLeadId, setNewProposalLeadId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [editProposal, setEditProposal] = useState(emptyProposal);
   const [editDialogKey, setEditDialogKey] = useState(0);
   const [isSending, setIsSending] = useState(false);
@@ -171,10 +176,10 @@ export default function Proposals() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('proposals', data);
     },
   });
 
@@ -233,8 +238,9 @@ export default function Proposals() {
           status: proposal.status,
           user_id: workspaceUserId,
           template_id: proposal.templateId || null,
+          ...(newProposalLeadId ? { lead_id: newProposalLeadId } : {}),
         })
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
 
@@ -251,8 +257,10 @@ export default function Proposals() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['leads'] });
       setIsDialogOpen(false);
       setNewProposal(emptyProposal);
+      setNewProposalLeadId(null);
       toast.success('Proposal created successfully');
     },
     onError: (error) => {
@@ -277,7 +285,7 @@ export default function Proposals() {
           template_id: templateId || null,
         })
         .eq('id', id)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
 
@@ -322,6 +330,31 @@ export default function Proposals() {
     },
   });
 
+  const leadParam = searchParams.get('lead');
+  useEffect(() => {
+    if (!leadParam) return;
+    let cancelled = false;
+    (async () => {
+      const { data: lead } = await supabase
+        .from('leads')
+        .select('id, title, client_id, project_id')
+        .eq('id', leadParam)
+        .maybeSingle();
+      if (cancelled) return;
+      if (lead?.client_id) {
+        await queryClient.invalidateQueries({ queryKey: ['clients'] });
+        if (cancelled) return;
+        setNewProposal({ ...emptyProposal, title: lead.title, clientId: lead.client_id, projectId: lead.project_id || '' });
+        setNewProposalLeadId(lead.id);
+        setIsDialogOpen(true);
+      } else {
+        toast.error("Couldn't open that lead");
+      }
+      setSearchParams({}, { replace: true });
+    })();
+    return () => { cancelled = true; };
+  }, [leadParam, queryClient, setSearchParams]);
+
   const filteredProposals = proposals.filter(proposal => {
     const matchesSearch = proposal.title.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === 'all' || proposal.status === statusFilter;
@@ -352,27 +385,7 @@ export default function Proposals() {
       return;
     }
     // Open preview dialog — user can export PDF from there
-    const client = clients.find(c => c.id === proposal.client_id);
-    const project = projects.find(p => p.id === proposal.project_id);
-    
-    setPreviewProposalData({
-      title: proposal.title,
-      clientName: client?.primary_contact_name || client?.client_name || '',
-      clientDesignation: client?.designation || '',
-      clientEmail: client?.email || '',
-      clientPhone: client?.phone || '',
-      companyName: client?.company_name || client?.client_name || '',
-      companyAddress: client?.billing_address || '',
-      projectName: project?.project_name || '',
-      projectWebsite: '',
-      customerGoals: proposal.customer_goals || '',
-      scopeOfWork: proposal.scope_of_work || '',
-      costBreakdown: proposal.cost_breakdown || '',
-      validityDate: proposal.validity_date || '',
-      duration: proposal.duration || '',
-      createdAt: new Date().toISOString(),
-      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
-    });
+    setPreviewProposalData(buildPreviewData(proposal));
     const liveTemplate = proposal.template_id ? templates.find(t => t.id === proposal.template_id) : null;
     setPreviewTemplate(buildDisplayTemplate(proposal.content, liveTemplate || proposalTemplates[0]));
     setIsPreviewOpen(true);
@@ -409,6 +422,7 @@ export default function Proposals() {
   };
 
   const handleDuplicate = (proposal: Proposal) => {
+    setNewProposalLeadId(null);
     setNewProposal({
       title: `${proposal.title} (Copy)`,
       clientId: proposal.client_id,
@@ -429,27 +443,7 @@ export default function Proposals() {
       toast.error('No proposal templates found. Create a template first.');
       return;
     }
-    const client = clients.find(c => c.id === proposal.client_id);
-    const project = projects.find(p => p.id === proposal.project_id);
-    
-    setPreviewProposalData({
-      title: proposal.title,
-      clientName: client?.primary_contact_name || client?.client_name || '',
-      clientDesignation: client?.designation || '',
-      clientEmail: client?.email || '',
-      clientPhone: client?.phone || '',
-      companyName: client?.company_name || client?.client_name || '',
-      companyAddress: client?.billing_address || '',
-      projectName: project?.project_name || '',
-      projectWebsite: '',
-      customerGoals: proposal.customer_goals || '',
-      scopeOfWork: proposal.scope_of_work || '',
-      costBreakdown: proposal.cost_breakdown || '',
-      validityDate: proposal.validity_date || '',
-      duration: proposal.duration || '',
-      createdAt: new Date().toISOString(),
-      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
-    });
+    setPreviewProposalData(buildPreviewData(proposal));
     const liveTemplate = proposal.template_id ? templates.find(t => t.id === proposal.template_id) : null;
     setPreviewTemplate(buildDisplayTemplate(proposal.content, liveTemplate || proposalTemplates[0]));
     setIsPreviewOpen(true);
@@ -496,6 +490,30 @@ export default function Proposals() {
     } catch { return ''; }
   };
 
+  const buildPreviewData = (proposal: Proposal): ProposalData => {
+    const client = clients.find(c => c.id === proposal.client_id);
+    const project = projects.find(p => p.id === proposal.project_id);
+    return {
+      title: proposal.title,
+      clientName: client?.primary_contact_name || client?.client_name || '',
+      clientDesignation: client?.designation || '',
+      clientEmail: client?.email || '',
+      clientPhone: client?.phone || '',
+      companyName: client?.company_name || client?.client_name || '',
+      companyAddress: client?.billing_address || '',
+      projectName: project?.project_name || '',
+      projectWebsite: '',
+      customerGoals: proposal.customer_goals || '',
+      scopeOfWork: proposal.scope_of_work || '',
+      costBreakdown: proposal.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
+      validityDate: proposal.validity_date || '',
+      duration: proposal.duration || '',
+      createdAt: new Date().toISOString(),
+      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
+    };
+  };
+
   const confirmSendEmail = async () => {
     if (!selectedProposal) return;
     
@@ -509,17 +527,26 @@ export default function Proposals() {
 
     setIsSending(true);
     try {
+      // The proposal as the client will see it, made before anything else so a
+      // failure stops the email and leaves the current portal link alone.
+      const amounts = await amountsForSending('proposals', selectedProposal.id);
+      const { branding: brandingData, letterhead } = await fetchPdfBranding(workspaceUserId);
+      const proposalTemplates = templates.filter(t => t.type === 'proposal');
+      const liveTemplate = selectedProposal.template_id
+        ? proposalTemplates.find(t => t.id === selectedProposal.template_id)
+        : proposalTemplates[0];
+      const pdfAttachment = await documentPdfAttachment(
+        'proposal',
+        buildDisplayTemplate(selectedProposal.content, liveTemplate || proposalTemplates[0])?.content,
+        { ...buildPreviewData(selectedProposal), costBreakdown: amounts.cost_breakdown || '' },
+        letterhead,
+      );
+
       // Reuse existing portal link by default; regenerate only if user opted in
       const portal = regenerateBeforeSend
         ? await regenerateProposalPortalAccess(selectedProposal.id, window.location.origin)
         : await getOrCreateProposalPortalAccess(selectedProposal.id, window.location.origin);
 
-      // Fetch support email from branding settings
-      const { data: brandingData } = await supabase
-        .from('branding_settings')
-        .select('support_email')
-        .eq('user_id', user?.id)
-        .maybeSingle();
 
       const { data, error } = await supabase.functions.invoke('send-proposal-email', {
         body: {
@@ -528,7 +555,8 @@ export default function Proposals() {
           clientName,
           proposalTitle: selectedProposal.title,
           customerGoals: selectedProposal.customer_goals,
-          totalAmount: calculateTotal(selectedProposal.cost_breakdown),
+          totalAmount: calculateTotal(amounts.cost_breakdown),
+          attachments: [pdfAttachment],
           validityDate: selectedProposal.validity_date,
           portalLink: portal.link,
           portalPassword: portal.password,
@@ -547,10 +575,6 @@ export default function Proposals() {
 
       // Log email sent in status history
       const previousStatus = selectedProposal.status;
-      const proposalTemplates = templates.filter(t => t.type === 'proposal');
-      const liveTemplate = selectedProposal.template_id
-        ? proposalTemplates.find(t => t.id === selectedProposal.template_id)
-        : proposalTemplates[0];
       const updatePayload: TablesUpdate<'proposals'> = {};
       if (previousStatus === 'draft') updatePayload.status = 'sent';
       // Freeze the template content on first send so later template edits don't
@@ -656,7 +680,7 @@ export default function Proposals() {
         description="Create and manage client proposals"
         actions={
           <RequirePermission module="proposals" action="create">
-            <Button size="lg" onClick={() => setIsDialogOpen(true)}>
+            <Button size="lg" onClick={() => { setNewProposalLeadId(null); setIsDialogOpen(true); }}>
               <Plus className="mr-2 h-4 w-4" />
               New Proposal
             </Button>
@@ -943,7 +967,13 @@ export default function Proposals() {
       {/* Create/Edit Proposal Dialog */}
       <ProposalFormDialog
         open={isDialogOpen}
-        onOpenChange={setIsDialogOpen}
+        onOpenChange={(open) => {
+          setIsDialogOpen(open);
+          if (!open && newProposalLeadId) {
+            setNewProposalLeadId(null);
+            setNewProposal(emptyProposal);
+          }
+        }}
         onSubmit={handleSubmit}
         initialData={newProposal}
         clients={clients}

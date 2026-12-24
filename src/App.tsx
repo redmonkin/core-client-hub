@@ -14,6 +14,9 @@ import { PageLoader } from "@/components/shared/PageLoader";
 // Public entry pages load eagerly; everything else is split per route so the
 // landing page doesn't download the whole app.
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Leads = lazy(() => import("./pages/Leads"));
+const Amcs = lazy(() => import("./pages/Amcs"));
+const LeadDetail = lazy(() => import("./pages/LeadDetail"));
 const Clients = lazy(() => import("./pages/Clients"));
 const ClientDetail = lazy(() => import("./pages/ClientDetail"));
 const Projects = lazy(() => import("./pages/Projects"));
@@ -98,6 +101,36 @@ const App = () => (
               <ProtectedRoute>
                 <AppLayout>
                   <Briefs />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/amcs"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <Amcs />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leads"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <Leads />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leads/:id"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <LeadDetail />
                 </AppLayout>
               </ProtectedRoute>
             }

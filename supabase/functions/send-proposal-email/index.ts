@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { emailFrom } from "../_shared/email.ts";
-import { appLinkOrNull, claimEmailQuota, sanitizeCcEmails } from "../_shared/email-guard.ts";
+import { appLinkOrNull, claimEmailQuota, pdfAttachments, sanitizeCcEmails } from "../_shared/email-guard.ts";
 import { senderBrand } from "../_shared/email-template.ts";
 import { proposalEmail } from "../_shared/emails.ts";
 
@@ -29,6 +29,7 @@ interface SendProposalRequest {
   customSubject?: string | null;
   customIntro?: string | null;
   isReminder?: boolean;
+  attachments?: { filename: string; content: string }[];
 }
 
 const formatCurrency = (amount: number): string => {
@@ -124,6 +125,7 @@ const handler = async (req: Request): Promise<Response> => {
       customSubject,
       customIntro,
       isReminder,
+      attachments,
     }: SendProposalRequest = await req.json();
 
     if (!proposalId) {
@@ -201,6 +203,15 @@ const handler = async (req: Request): Promise<Response> => {
     // The button may only link back into this app, never to a caller-chosen site.
     const safePortalLink = appLinkOrNull(portalLink);
 
+    const validAttachments = pdfAttachments(attachments);
+    // Clients rely on the attachment: better no email than one missing it.
+    if (Array.isArray(attachments) && attachments.length > 0 && validAttachments.length === 0) {
+      return new Response(
+        JSON.stringify({ success: false, error: "The PDF could not be attached (it may be larger than 11 MB), so the email was not sent" }),
+        { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
+      );
+    }
+
     const email = proposalEmail({
       brand: senderBrand(brandingRow, fromName),
       fromName,
@@ -214,6 +225,7 @@ const handler = async (req: Request): Promise<Response> => {
       portalPassword,
       supportEmail: supportEmail || brandingRow?.support_email,
       isReminder: !!isReminder,
+      pdfAttached: validAttachments.length > 0,
       customSubject,
       customIntro,
     });
@@ -224,6 +236,8 @@ const handler = async (req: Request): Promise<Response> => {
       subject: email.subject,
       html: email.html,
     };
+
+    if (validAttachments.length > 0) emailPayload.attachments = validAttachments;
 
     const cc = sanitizeCcEmails(ccEmails, clientEmail);
     if (cc.length > 0) {

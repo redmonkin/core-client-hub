@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import {
   Plus, Search, MoreHorizontal, Loader2, Pencil, Trash2, Send, LinkIcon,
   CheckCircle2, Download, FileText, Wallet, Ban, Eye, Copy, RefreshCw, Users, BellRing,
@@ -50,13 +50,13 @@ import { Expenses } from '@/components/invoices/Expenses';
 import { AccountsOverview } from '@/components/invoices/AccountsOverview';
 import { TransactionsLedger } from '@/components/invoices/TransactionsLedger';
 import { TaxDeductions } from '@/components/invoices/TaxDeductions';
-import {
-  buildInvoiceLineItemsHtml, getInvoiceTotalFromJson, formatInvoiceCurrency, numberToIndianWords,
-  createEmptyInvoiceLineItem, escapeInvoiceHtml,
-} from '@/lib/invoice-utils';
+import { buildInvoiceLineItemsHtml, getInvoiceTotalFromJson, formatInvoiceCurrency, numberToIndianWords, createEmptyInvoiceLineItem, escapeInvoiceHtml, buildDefaultInvoiceLineItems, parseInvoiceLineItems } from '@/lib/invoice-utils';
+import { summarizeAmc } from '@/lib/amc';
 import { exportToPdf, getPdfBase64 } from '@/lib/pdf-export';
 import { getOrCreateInvoicePortalAccess, regenerateInvoicePortalAccess, type PortalAccessResult } from '@/lib/invoice-portal-access';
 import { toast } from 'sonner';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 const formatCurrency = formatInvoiceCurrency;
 
@@ -161,6 +161,8 @@ export default function Invoices() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<InvoiceFormState>({ ...emptyForm });
+  // Extra AMC work on the invoice being created. Each line item carries its task's id.
+  const [extraWorkIds, setExtraWorkIds] = useState<string[]>([]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [sendingInvoice, setSendingInvoice] = useState<Invoice | null>(null);
@@ -190,9 +192,9 @@ export default function Invoices() {
   const { data: invoices = [], isLoading } = useQuery({
     queryKey: ['invoices', workspaceUserId],
     queryFn: async () => {
-      const { data, error } = await supabase.from('invoices').select('*').order('created_at', { ascending: false });
+      const { data, error } = await supabase.from('invoices').select(DOCUMENT_COLUMNS.invoices).order('created_at', { ascending: false });
       if (error) throw error;
-      return data as Invoice[];
+      return (await withAmounts('invoices', data)) as Invoice[];
     },
     enabled: !!workspaceUserId,
   });
@@ -246,9 +248,9 @@ export default function Invoices() {
   const { data: contracts = [] } = useQuery({
     queryKey: ['contracts-list', workspaceUserId],
     queryFn: async () => {
-      const { data, error } = await supabase.from('contracts').select('id, contract_type, client_id, project_id, value, start_date, end_date').order('created_at', { ascending: false });
+      const { data, error } = await supabase.from('contracts').select('id, contract_type, client_id, project_id, start_date, end_date').order('created_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('contracts', data);
     },
     enabled: !!workspaceUserId,
   });
@@ -307,12 +309,14 @@ export default function Invoices() {
 
   const openCreateDialog = () => {
     setEditingId(null);
+    setExtraWorkIds([]);
     setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview(), issued_date: todayIso(), due_date: addDays(todayIso(), 15) });
     setIsDialogOpen(true);
   };
 
   const openEditDialog = (invoice: Invoice) => {
     setEditingId(invoice.id);
+    setExtraWorkIds([]);
     setForm({
       invoice_number: invoice.invoice_number,
       client_id: invoice.client_id,
@@ -364,18 +368,73 @@ export default function Invoices() {
     }));
   };
 
+  // One line per piece of extra work on an AMC, at the AMC's rate.
+  const openExtraHoursInvoice = async (contractId: string) => {
+    const contract = contracts.find((c) => c.id === contractId);
+    if (!contract?.project_id) {
+      toast.error("Couldn't find the extra work for that AMC");
+      return;
+    }
+    const [work, rate] = await Promise.all([
+      supabase
+        .from('timesheets')
+        .select('id, project_id, task, owner, date, duration, status, billing, invoice_id')
+        .eq('project_id', contract.project_id)
+        .eq('billing', 'extra')
+        .eq('status', 'completed')
+        .is('invoice_id', null)
+        .order('date'),
+      supabase.from('amc_rates').select('extra_hour_rate').eq('contract_id', contractId).maybeSingle(),
+    ]);
+    const error = work.error ?? rate.error;
+    if (error) {
+      toast.error("Couldn't load the extra work: " + error.message);
+      return;
+    }
+    if (!rate.data) {
+      toast.error('Set a rate for extra hours on the AMC first');
+      return;
+    }
+    const { toInvoice } = summarizeAmc({ ...contract, status: '' }, work.data ?? [], null);
+    if (toInvoice.length === 0) {
+      toast.info('There is no extra work to invoice');
+      return;
+    }
+    const hourlyRate = Number(rate.data.extra_hour_rate);
+    setExtraWorkIds(toInvoice.map((w) => w.id));
+    setForm((prev) => ({
+      ...prev,
+      cost_breakdown: JSON.stringify({
+        ...buildDefaultInvoiceLineItems(),
+        items: toInvoice.map((w) => ({
+          ...createEmptyInvoiceLineItem(),
+          id: w.id,
+          name: w.task,
+          description: `Extra work, ${format(parseISO(w.date), 'd MMM yyyy')}`,
+          quantity: Number(w.duration),
+          unitPrice: hourlyRate,
+        })),
+      }),
+    }));
+    setIsDialogOpen(true);
+  };
+
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     const contractId = searchParams.get('contractId');
-    if (contractId && contracts.length > 0) {
-      setEditingId(null);
-      setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview() });
-      applyContractPrefill(contractId);
-      setIsDialogOpen(true);
+    // Wait for the settings too, or the suggested invoice number is wrong.
+    if (contractId && contracts.length > 0 && invoiceSettings !== undefined) {
+      const forExtraHours = searchParams.get('extraHours') === '1';
       setSearchParams({}, { replace: true });
+      setEditingId(null);
+      setExtraWorkIds([]);
+      setForm({ ...emptyForm, invoice_number: nextInvoiceNumberPreview(), issued_date: todayIso(), due_date: addDays(todayIso(), 15) });
+      applyContractPrefill(contractId);
+      if (forExtraHours) openExtraHoursInvoice(contractId);
+      else setIsDialogOpen(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contracts]);
+  }, [contracts, invoiceSettings]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -410,7 +469,7 @@ export default function Invoices() {
       // Number allocation, the invoices insert, and the invoice_amounts insert
       // all happen atomically in one server-side function so a failure partway
       // through can't burn/skip an invoice number (see create_invoice migration).
-      const { data: invoiceId, error } = await supabase.rpc('create_invoice', {
+      const invoiceArgs = {
         _client_id: form.client_id,
         _project_id: form.project_id || null,
         _contract_id: form.contract_id || null,
@@ -421,7 +480,13 @@ export default function Invoices() {
         _cost_breakdown: form.cost_breakdown || null,
         _total_amount: canViewFinancials ? numericTotal : null,
         _invoice_number: form.invoice_number.trim(),
-      });
+      };
+      // Work whose line was taken off the invoice stays unbilled.
+      const lineIds = new Set(parseInvoiceLineItems(form.cost_breakdown).items.map((item) => item.id));
+      const billedWork = extraWorkIds.filter((id) => lineIds.has(id));
+      const { data: invoiceId, error } = billedWork.length > 0
+        ? await supabase.rpc('create_extra_hours_invoice', { ...invoiceArgs, _task_ids: billedWork })
+        : await supabase.rpc('create_invoice', invoiceArgs);
       if (error) {
         if (error.message?.includes('permission denied')) {
           throw new Error('You do not have permission to create invoices');
@@ -437,6 +502,8 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['invoice-amounts'] });
+      if (extraWorkIds.length > 0) queryClient.invalidateQueries({ queryKey: ['timesheets'] });
+      setExtraWorkIds([]);
       // create_invoice() advances invoice_settings.next_invoice_number
       // server-side -- refetch it so the next "New Invoice" dialog prefills
       // with the updated number instead of the one just used.
@@ -462,6 +529,7 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       setDeletingId(null);
+      queryClient.invalidateQueries({ queryKey: ['timesheets'] });
       toast.success('Invoice deleted');
     },
     onError: (error: Error) => toast.error('Failed to delete: ' + error.message),
@@ -560,11 +628,11 @@ export default function Invoices() {
       });
 
       if (willSendThankYou) {
-        // Attach the invoice as it stands after this payment, stamped PAID (or
-        // PARTIALLY PAID). Best-effort, like the invoice email: a rendering
-        // failure shouldn't hold back the thank-you note.
-        let pdfAttachment: { filename: string; content: string } | null = null;
+        // The payment is saved by now, so a failure below is about the email only
+        // and must not read as "record it again".
         try {
+          // The invoice as it stands after this payment, stamped PAID (or
+          // PARTIALLY PAID).
           const [{ data: freshAmount }, { data: freshPayments }] = await Promise.all([
             supabase.from('invoice_amounts').select('*').eq('invoice_id', payingInvoice.id).maybeSingle(),
             supabase.from('invoice_payments').select('invoice_id, amount, tax_deducted_amount, payment_date').eq('invoice_id', payingInvoice.id),
@@ -573,30 +641,31 @@ export default function Invoices() {
             amount: (freshAmount as InvoiceAmount | null) ?? undefined,
             paymentSummary: summarizePayments((freshPayments || []) as InvoicePayment[]).get(payingInvoice.id),
           }));
-          pdfAttachment = { filename: `${payingInvoice.invoice_number}.pdf`, content: base64 };
-        } catch (pdfError) {
-          console.error('Failed to attach paid invoice PDF, sending without it:', pdfError);
-        }
+          const pdfAttachment = { filename: `${payingInvoice.invoice_number}.pdf`, content: base64 };
 
-        const { error } = await supabase.functions.invoke('send-notification-email', {
-          body: {
-            type: 'invoice_paid',
-            recipientEmail: '',
-            recipientName: '',
-            ccEmails: user?.email ? [user.email] : [],
-            attachments: pdfAttachment ? [pdfAttachment] : undefined,
-            data: {
-              invoiceId: payingInvoice.id,
-              invoiceNumber: payingInvoice.invoice_number,
-              totalAmount: formatCurrency(settledAmount),
-              thankYouMessage,
-              senderName: user?.user_metadata?.full_name || null,
-              senderCompany: branding?.company_name || null,
+          const { error } = await supabase.functions.invoke('send-notification-email', {
+            body: {
+              type: 'invoice_paid',
+              recipientEmail: '',
+              recipientName: '',
+              ccEmails: user?.email ? [user.email] : [],
+              attachments: [pdfAttachment],
+              data: {
+                invoiceId: payingInvoice.id,
+                invoiceNumber: payingInvoice.invoice_number,
+                totalAmount: formatCurrency(settledAmount),
+                thankYouMessage,
+                senderName: user?.user_metadata?.full_name || null,
+                senderCompany: branding?.company_name || null,
+              },
             },
-          },
-        });
-        if (error) throw error;
-        toast.success(`Payment recorded — thank-you email sent to ${client!.client_name}`);
+          });
+          if (error) throw error;
+          toast.success(`Payment recorded — thank-you email sent to ${client!.client_name}`);
+        } catch (emailError: unknown) {
+          console.error('Thank-you email failed:', emailError);
+          toast.error('Payment recorded, but the thank-you email could not be sent: ' + (emailError instanceof Error ? emailError.message : String(emailError)));
+        }
       } else {
         toast.success('Payment recorded');
       }
@@ -616,6 +685,7 @@ export default function Invoices() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       setVoidingId(null);
+      queryClient.invalidateQueries({ queryKey: ['timesheets'] });
       toast.success('Invoice voided');
     },
     onError: (error: Error) => toast.error('Failed to void invoice: ' + error.message),
@@ -653,19 +723,30 @@ export default function Invoices() {
     if (!client) return;
     setIsSending(true);
     try {
-      const portal = await getOrCreateInvoicePortalAccess(sendingInvoice.id, window.location.origin);
-      const amount = amountsByInvoice.get(sendingInvoice.id);
+      // Clients work from the attachment, so a PDF that can't be made stops the
+      // email. Senders without financial access still send the full invoice.
+      const sending = await amountsForSending('invoices', sendingInvoice.id);
+      const amount: InvoiceAmount | undefined = sending.total_amount != null
+        ? { invoice_id: sendingInvoice.id, total_amount: Number(sending.total_amount), amount_paid: Number(sending.amount_paid ?? 0) }
+        : undefined;
       const balanceDue = amount ? amount.total_amount - amount.amount_paid : null;
-
-      // Best-effort: a PDF-rendering hiccup shouldn't block getting the
-      // invoice (and its portal link) to the client at all.
-      let pdfAttachment: { filename: string; content: string } | null = null;
-      try {
-        const base64 = await getPdfBase64(buildInvoicePdfHtml(sendingInvoice));
-        pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
-      } catch (pdfError) {
-        console.error('Failed to attach invoice PDF, sending without it:', pdfError);
-      }
+      const base64 = await getPdfBase64(buildInvoicePdfHtml(
+        { ...sendingInvoice, cost_breakdown: sending.cost_breakdown },
+        {
+          forSending: true,
+          amount,
+          paymentSummary: sending.payment_count > 0 && sending.last_payment_date
+            ? {
+                paid: amount?.amount_paid ?? 0,
+                taxDeducted: Number(sending.tax_deducted ?? 0),
+                lastPaymentDate: sending.last_payment_date,
+                count: sending.payment_count,
+              }
+            : undefined,
+        },
+      ));
+      const pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
+      const portal = await getOrCreateInvoicePortalAccess(sendingInvoice.id, window.location.origin);
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
         body: {
@@ -675,7 +756,7 @@ export default function Invoices() {
           recipientEmail: '',
           recipientName: '',
           ccEmails: [...(selectedCcEmails.length > 0 ? selectedCcEmails : []), ...(user?.email ? [user.email] : [])].filter((v, i, a) => a.indexOf(v) === i),
-          attachments: pdfAttachment ? [pdfAttachment] : undefined,
+          attachments: [pdfAttachment],
           data: {
             invoiceId: sendingInvoice.id,
             invoiceNumber: sendingInvoice.invoice_number,
@@ -749,10 +830,12 @@ export default function Invoices() {
 
   // `fresh` passes amounts read straight after recording a payment, before the
   // cached queries above have refetched.
-  const buildInvoicePdfHtml = (invoice: Invoice, fresh?: { amount?: InvoiceAmount; paymentSummary?: PaymentSummary }): string => {
+  const buildInvoicePdfHtml = (invoice: Invoice, fresh?: { amount?: InvoiceAmount; paymentSummary?: PaymentSummary; forSending?: boolean }): string => {
     const client = getClient(invoice.client_id);
     const amount = fresh?.amount ?? amountsByInvoice.get(invoice.id);
-    const { tableHtml } = buildInvoiceLineItemsHtml(invoice.cost_breakdown, invoice.currency);
+    const { tableHtml } = canViewFinancials || fresh?.forSending
+      ? buildInvoiceLineItemsHtml(invoice.cost_breakdown, invoice.currency)
+      : { tableHtml: '<p><em>Line items are hidden: you don\'t have financial access.</em></p>' };
     const balanceDue = amount ? amount.total_amount - amount.amount_paid : null;
     const paymentSummary = fresh?.paymentSummary ?? paymentSummaryByInvoice.get(invoice.id);
     const fmt = (n: number) => formatCurrency(n, invoice.currency);
@@ -847,6 +930,10 @@ export default function Invoices() {
   };
 
   const handleDownloadPdf = async (invoice: Invoice) => {
+    if (!canViewFinancials) {
+      toast.error('You need financial access to download invoices');
+      return;
+    }
     try {
       await exportToPdf(buildInvoicePdfHtml(invoice), `${invoice.invoice_number}.pdf`);
     } catch (error: unknown) {
@@ -1216,10 +1303,12 @@ export default function Invoices() {
             </div>
             <div className="space-y-2">
               <Label>Line Items</Label>
-              <InvoiceLineItems
-                value={form.cost_breakdown}
-                onChange={(value) => setForm((prev) => ({ ...prev, cost_breakdown: value }))}
-              />
+              {editingId && !canViewFinancials ? <HiddenAmountsNote /> : (
+                <InvoiceLineItems
+                  value={form.cost_breakdown}
+                  onChange={(value) => setForm((prev) => ({ ...prev, cost_breakdown: value }))}
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label>Notes</Label>

@@ -26,6 +26,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
 import { toast } from 'sonner';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
+import { AmcTermsFields } from '@/components/amcs/AmcTermsFields';
 
 interface ContractFormData {
   client_id: string;
@@ -42,6 +44,9 @@ interface ContractFormData {
   file_url?: string;
   file_name?: string;
   file_type?: string;
+  /** AMC terms, only asked for when creating. The contract page edits them later. */
+  included_hours?: string;
+  extra_hour_rate?: string;
 }
 
 interface Client {
@@ -99,7 +104,7 @@ export function ContractFormDialog({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const { user } = useAuth();
-  const { workspaceUserId } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials } = useWorkspaceUser();
 
   const contractTemplates = templates.filter(t => t.type === 'contract');
 
@@ -350,6 +355,14 @@ export function ContractFormDialog({
 
                 </div>
 
+                {mode === 'create' && formData.contract_type === 'amc' && (
+                  <AmcTermsFields
+                    value={{ included_hours: formData.included_hours ?? '', extra_hour_rate: formData.extra_hour_rate ?? '' }}
+                    onChange={(terms) => setFormData({ ...formData, ...terms })}
+                    canViewFinancials={canViewFinancials}
+                  />
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label>Start Date *</Label>
@@ -459,10 +472,12 @@ export function ContractFormDialog({
                   <p className="text-sm text-muted-foreground">
                     Add line items with quantity, pricing, and optional discounts.
                   </p>
-                  <CostBreakdownTable
-                    value={formData.cost_breakdown}
-                    onChange={(value) => setFormData({ ...formData, cost_breakdown: value })}
-                  />
+                  {mode === 'edit' && !canViewFinancials ? <HiddenAmountsNote /> : (
+                    <CostBreakdownTable
+                      value={formData.cost_breakdown}
+                      onChange={(value) => setFormData({ ...formData, cost_breakdown: value })}
+                    />
+                  )}
                 </div>
               </TabsContent>
             </div>
