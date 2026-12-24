@@ -844,6 +844,160 @@ export type Database = {
           },
         ]
       }
+      lead_activities: {
+        Row: {
+          author_id: string | null
+          content: string
+          created_at: string
+          id: string
+          kind: string
+          lead_id: string
+          user_id: string
+        }
+        Insert: {
+          author_id?: string | null
+          content: string
+          created_at?: string
+          id?: string
+          kind: string
+          lead_id: string
+          user_id: string
+        }
+        Update: {
+          author_id?: string | null
+          content?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          lead_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_activities_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lead_amounts: {
+        Row: {
+          expected_value: number
+          lead_id: string
+          user_id: string
+        }
+        Insert: {
+          expected_value?: number
+          lead_id: string
+          user_id: string
+        }
+        Update: {
+          expected_value?: number
+          lead_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_amounts_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: true
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      leads: {
+        Row: {
+          client_id: string | null
+          company_name: string | null
+          contact_name: string
+          created_at: string
+          details: string | null
+          email: string | null
+          file_name: string | null
+          file_type: string | null
+          file_url: string | null
+          id: string
+          lost_reason: string | null
+          next_step: string | null
+          next_step_date: string | null
+          phone: string | null
+          project_id: string | null
+          project_type: string
+          source: string
+          stage: string
+          stage_changed_at: string
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          client_id?: string | null
+          company_name?: string | null
+          contact_name: string
+          created_at?: string
+          details?: string | null
+          email?: string | null
+          file_name?: string | null
+          file_type?: string | null
+          file_url?: string | null
+          id?: string
+          lost_reason?: string | null
+          next_step?: string | null
+          next_step_date?: string | null
+          phone?: string | null
+          project_id?: string | null
+          project_type?: string
+          source?: string
+          stage?: string
+          stage_changed_at?: string
+          title: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          client_id?: string | null
+          company_name?: string | null
+          contact_name?: string
+          created_at?: string
+          details?: string | null
+          email?: string | null
+          file_name?: string | null
+          file_type?: string | null
+          file_url?: string | null
+          id?: string
+          lost_reason?: string | null
+          next_step?: string | null
+          next_step_date?: string | null
+          phone?: string | null
+          project_id?: string | null
+          project_type?: string
+          source?: string
+          stage?: string
+          stage_changed_at?: string
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leads_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leads_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notification_preferences: {
         Row: {
           comment_added: boolean
@@ -1153,6 +1307,7 @@ export type Database = {
           customer_goals: string | null
           duration: string | null
           id: string
+          lead_id: string | null
           project_id: string | null
           scope_of_work: string | null
           status: string
@@ -1170,6 +1325,7 @@ export type Database = {
           customer_goals?: string | null
           duration?: string | null
           id?: string
+          lead_id?: string | null
           project_id?: string | null
           scope_of_work?: string | null
           status?: string
@@ -1187,6 +1343,7 @@ export type Database = {
           customer_goals?: string | null
           duration?: string | null
           id?: string
+          lead_id?: string | null
           project_id?: string | null
           scope_of_work?: string | null
           status?: string
@@ -1766,6 +1923,13 @@ export type Database = {
       can_view_financials: {
         Args: { _owner_id: string; _user_id: string }
         Returns: boolean
+      }
+      convert_lead: {
+        Args: { _lead_id: string; _project_name?: string; _win: boolean }
+        Returns: {
+          client_id: string
+          project_id: string | null
+        }[]
       }
       create_invoice: {
         Args: {

@@ -6,7 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 
 export const DOCUMENT_COLUMNS = {
   proposals:
-    'id, user_id, client_id, project_id, template_id, title, status, content, scope_of_work, customer_goals, duration, validity_date, created_at, updated_at',
+    'id, user_id, client_id, project_id, lead_id, template_id, title, status, content, scope_of_work, customer_goals, duration, validity_date, created_at, updated_at',
   contracts:
     'id, user_id, client_id, project_id, template_id, contract_type, status, content, scope_of_work, start_date, end_date, renewal_frequency, client_signature, client_signature_captured_at, client_signature_image_url, is_external, file_url, file_name, file_type, created_at, updated_at',
   invoices:

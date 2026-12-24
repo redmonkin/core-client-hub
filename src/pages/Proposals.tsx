@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Search, FileText, MoreHorizontal, Download, Loader2, Pencil, Trash2, Copy, Send, LinkIcon, Eye, Calendar, User, Users, RefreshCw, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -146,6 +146,9 @@ export default function Proposals() {
   const [isSendDialogOpen, setIsSendDialogOpen] = useState(false);
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
   const [newProposal, setNewProposal] = useState(emptyProposal);
+  // Set when the proposal is being written for a lead (/proposals?lead=<id>).
+  const [newProposalLeadId, setNewProposalLeadId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [editProposal, setEditProposal] = useState(emptyProposal);
   const [editDialogKey, setEditDialogKey] = useState(0);
   const [isSending, setIsSending] = useState(false);
@@ -235,6 +238,7 @@ export default function Proposals() {
           status: proposal.status,
           user_id: workspaceUserId,
           template_id: proposal.templateId || null,
+          ...(newProposalLeadId ? { lead_id: newProposalLeadId } : {}),
         })
         .select('id')
         .single();
@@ -253,8 +257,10 @@ export default function Proposals() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['leads'] });
       setIsDialogOpen(false);
       setNewProposal(emptyProposal);
+      setNewProposalLeadId(null);
       toast.success('Proposal created successfully');
     },
     onError: (error) => {
@@ -324,6 +330,31 @@ export default function Proposals() {
     },
   });
 
+  const leadParam = searchParams.get('lead');
+  useEffect(() => {
+    if (!leadParam) return;
+    let cancelled = false;
+    (async () => {
+      const { data: lead } = await supabase
+        .from('leads')
+        .select('id, title, client_id, project_id')
+        .eq('id', leadParam)
+        .maybeSingle();
+      if (cancelled) return;
+      if (lead?.client_id) {
+        await queryClient.invalidateQueries({ queryKey: ['clients'] });
+        if (cancelled) return;
+        setNewProposal({ ...emptyProposal, title: lead.title, clientId: lead.client_id, projectId: lead.project_id || '' });
+        setNewProposalLeadId(lead.id);
+        setIsDialogOpen(true);
+      } else {
+        toast.error("Couldn't open that lead");
+      }
+      setSearchParams({}, { replace: true });
+    })();
+    return () => { cancelled = true; };
+  }, [leadParam, queryClient, setSearchParams]);
+
   const filteredProposals = proposals.filter(proposal => {
     const matchesSearch = proposal.title.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus = statusFilter === 'all' || proposal.status === statusFilter;
@@ -391,6 +422,7 @@ export default function Proposals() {
   };
 
   const handleDuplicate = (proposal: Proposal) => {
+    setNewProposalLeadId(null);
     setNewProposal({
       title: `${proposal.title} (Copy)`,
       clientId: proposal.client_id,
@@ -648,7 +680,7 @@ export default function Proposals() {
         description="Create and manage client proposals"
         actions={
           <RequirePermission module="proposals" action="create">
-            <Button size="lg" onClick={() => setIsDialogOpen(true)}>
+            <Button size="lg" onClick={() => { setNewProposalLeadId(null); setIsDialogOpen(true); }}>
               <Plus className="mr-2 h-4 w-4" />
               New Proposal
             </Button>
@@ -935,7 +967,13 @@ export default function Proposals() {
       {/* Create/Edit Proposal Dialog */}
       <ProposalFormDialog
         open={isDialogOpen}
-        onOpenChange={setIsDialogOpen}
+        onOpenChange={(open) => {
+          setIsDialogOpen(open);
+          if (!open && newProposalLeadId) {
+            setNewProposalLeadId(null);
+            setNewProposal(emptyProposal);
+          }
+        }}
         onSubmit={handleSubmit}
         initialData={newProposal}
         clients={clients}

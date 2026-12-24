@@ -8,6 +8,9 @@ type Row = Record<string, unknown>;
 
 /** Tables keyed by the workspace owner's id, in the order they're exported. */
 const OWNER_TABLES = [
+  "leads",
+  "lead_amounts",
+  "lead_activities",
   "clients",
   "client_contacts",
   "projects",
@@ -57,7 +60,7 @@ async function fetchAll(table: string, column: string, values: string[]): Promis
         .from(table)
         .select(amountKind ? DOCUMENT_COLUMNS[amountKind] : "*")
         .in(column, chunk)
-        .order("id", { ascending: true })
+        .order(table === "lead_amounts" ? "lead_id" : "id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
       if (error) throw new Error(`${table}: ${error.message}`);
       rows.push(...(amountKind ? await withAmounts(amountKind, data as { id: string }[]) : (data as Row[])));
