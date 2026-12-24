@@ -1788,6 +1788,14 @@ export type Database = {
       }
       get_accessible_user_ids: { Args: { _user_id: string }; Returns: string[] }
       free_signups_open: { Args: never; Returns: boolean }
+      get_document_amounts: {
+        Args: { _ids: string[]; _kind: string }
+        Returns: {
+          cost_breakdown: string | null
+          id: string
+          value: number | null
+        }[]
+      }
       get_owner_id: { Args: { _user_id: string }; Returns: string }
       get_team_roster: {
         Args: never

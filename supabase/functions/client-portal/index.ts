@@ -676,14 +676,23 @@ const handler = async (req: Request): Promise<Response> => {
       const tableName = documentType === "proposal" ? "proposals" : "contracts";
 
       // Get current status
-      const { data: currentDoc } = await supabase.from(tableName).select("status, user_id, client_id, project_id, title").eq("id", documentId).single();
+      // Contracts have no title column; asking for one fails the whole query.
+      const { data: currentDoc, error: currentDocError } = await supabase
+        .from(tableName)
+        .select(`status, user_id, client_id, project_id, ${documentType === "contract" ? "contract_type" : "title"}`)
+        .eq("id", documentId)
+        .maybeSingle();
+      if (currentDocError) throw currentDocError;
+      if (!currentDoc) {
+        return new Response(JSON.stringify({ error: "Document not found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } });
+      }
       const previousStatus = currentDoc?.status || "sent";
 
       // A decision is final: once approved/rejected (or a contract is running
       // or over) the link can no longer flip it or overwrite the signature.
       // The owner re-sends the document to reopen it.
       const FINAL_STATUSES = ["approved", "rejected", "active", "expired", "ended"];
-      if (!currentDoc || FINAL_STATUSES.includes(previousStatus)) {
+      if (FINAL_STATUSES.includes(previousStatus)) {
         return new Response(JSON.stringify({ error: `This ${documentType} has already been ${previousStatus === "rejected" ? "declined" : "finalised"}` }), { status: 409, headers: { "Content-Type": "application/json", ...corsHeaders } });
       }
 
@@ -742,7 +751,11 @@ const handler = async (req: Request): Promise<Response> => {
 
       if (currentDoc) {
         const clientName = client?.client_name || client?.company_name || "A client";
-        const docTitle = (currentDoc as any).title || "Contract";
+        const contractLabels: Record<string, string> = { amc: "Annual Maintenance Contract", fixed: "Fixed contract", retainer: "Retainer contract" };
+        const contractType = (currentDoc as any).contract_type;
+        const docTitle = documentType === "contract"
+          ? contractLabels[contractType] || (contractType ? `${contractType} contract` : "Contract")
+          : (currentDoc as any).title || "Proposal";
         const notificationTypeMap: Record<string, string> = { approve: "proposal_approved", reject: "proposal_rejected", request_changes: "proposal_revision_requested" };
         const emojiMap: Record<string, string> = { approve: "✅", reject: "❌", request_changes: "📝" };
         const titleMap: Record<string, string> = { approve: `${documentType === "contract" ? "Contract" : "Proposal"} Approved!`, reject: `${documentType === "contract" ? "Contract" : "Proposal"} Rejected`, request_changes: "Changes Requested" };

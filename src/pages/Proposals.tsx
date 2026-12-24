@@ -59,6 +59,7 @@ import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
 import { useTemplates, Template } from '@/hooks/useTemplates';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { differenceInCalendarDays } from 'date-fns';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 type ExpiryInfo = { kind: 'expired' | 'expiring'; days: number; label: string } | null;
 
@@ -133,7 +134,7 @@ const emptyProposal: ProposalFormData = {
 
 export default function Proposals() {
   const { user } = useAuth();
-  const { workspaceUserId, can, loading: permLoading } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials, can, loading: permLoading } = useWorkspaceUser();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProposalStatus | 'all'>('all');
@@ -171,10 +172,10 @@ export default function Proposals() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('proposals', data);
     },
   });
 
@@ -234,7 +235,7 @@ export default function Proposals() {
           user_id: workspaceUserId,
           template_id: proposal.templateId || null,
         })
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
 
@@ -277,7 +278,7 @@ export default function Proposals() {
           template_id: templateId || null,
         })
         .eq('id', id)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
 
@@ -368,6 +369,7 @@ export default function Proposals() {
       customerGoals: proposal.customer_goals || '',
       scopeOfWork: proposal.scope_of_work || '',
       costBreakdown: proposal.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: proposal.validity_date || '',
       duration: proposal.duration || '',
       createdAt: new Date().toISOString(),
@@ -445,6 +447,7 @@ export default function Proposals() {
       customerGoals: proposal.customer_goals || '',
       scopeOfWork: proposal.scope_of_work || '',
       costBreakdown: proposal.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: proposal.validity_date || '',
       duration: proposal.duration || '',
       createdAt: new Date().toISOString(),
@@ -528,7 +531,7 @@ export default function Proposals() {
           clientName,
           proposalTitle: selectedProposal.title,
           customerGoals: selectedProposal.customer_goals,
-          totalAmount: calculateTotal(selectedProposal.cost_breakdown),
+          totalAmount: canViewFinancials ? calculateTotal(selectedProposal.cost_breakdown) : null,
           validityDate: selectedProposal.validity_date,
           portalLink: portal.link,
           portalPassword: portal.password,

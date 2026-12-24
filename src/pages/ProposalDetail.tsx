@@ -44,6 +44,7 @@ import { ProposalFormDialog } from '@/components/proposals/ProposalFormDialog';
 import { ProposalPreviewDialog } from '@/components/proposals/ProposalPreviewDialog';
 import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
 import { getOrCreateProposalPortalAccess, regenerateProposalPortalAccess } from '@/lib/proposal-portal-access';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 type ProposalStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'change_requested';
 
@@ -66,7 +67,7 @@ const statusColorMap: Record<string, string> = {
 export default function ProposalDetail() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const { workspaceUserId } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials } = useWorkspaceUser();
   const queryClient = useQueryClient();
   const { templates } = useTemplates();
   const [isSendDialogOpen, setIsSendDialogOpen] = useState(false);
@@ -91,11 +92,11 @@ export default function ProposalDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .eq('id', id!)
         .single();
       if (error) throw error;
-      return data;
+      return (await withAmounts('proposals', [data]))[0];
     },
     enabled: !!id,
   });
@@ -207,7 +208,7 @@ export default function ProposalDetail() {
           template_id: templateId || null,
         })
         .eq('id', id!)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
 
@@ -283,7 +284,7 @@ export default function ProposalDetail() {
           clientName: client.client_name,
           proposalTitle: proposal.title,
           customerGoals: proposal.customer_goals,
-          totalAmount: calculateTotal(proposal.cost_breakdown),
+          totalAmount: canViewFinancials ? calculateTotal(proposal.cost_breakdown) : null,
           validityDate: proposal.validity_date,
           portalLink: portal.link,
           portalPassword: portal.password,
@@ -356,6 +357,7 @@ export default function ProposalDetail() {
       customerGoals: proposal.customer_goals || '',
       scopeOfWork: proposal.scope_of_work || '',
       costBreakdown: proposal.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: proposal.validity_date || '',
       duration: proposal.duration || '',
       createdAt: proposal.created_at,

@@ -26,6 +26,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
 import { toast } from 'sonner';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 interface ContractFormData {
   client_id: string;
@@ -99,7 +100,7 @@ export function ContractFormDialog({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const { user } = useAuth();
-  const { workspaceUserId } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials } = useWorkspaceUser();
 
   const contractTemplates = templates.filter(t => t.type === 'contract');
 
@@ -459,10 +460,12 @@ export function ContractFormDialog({
                   <p className="text-sm text-muted-foreground">
                     Add line items with quantity, pricing, and optional discounts.
                   </p>
-                  <CostBreakdownTable
-                    value={formData.cost_breakdown}
-                    onChange={(value) => setFormData({ ...formData, cost_breakdown: value })}
-                  />
+                  {mode === 'edit' && !canViewFinancials ? <HiddenAmountsNote /> : (
+                    <CostBreakdownTable
+                      value={formData.cost_breakdown}
+                      onChange={(value) => setFormData({ ...formData, cost_breakdown: value })}
+                    />
+                  )}
                 </div>
               </TabsContent>
             </div>

@@ -59,6 +59,7 @@ import { ContractStatus } from "@/lib/types";
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from "@/lib/contract-portal-access";
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
 import { getContractExpiryInfo } from "@/lib/contract-alerts";
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 // "Aug 24 – Oct 28, 2026", but "Oct 28, 2026 – Oct 28, 2027" when the years differ.
 const formatDateRange = (start: Date, end: Date) =>
@@ -166,9 +167,9 @@ export default function Contracts() {
   const { data: contracts = [], isLoading: contractsLoading } = useQuery({
     queryKey: ["contracts"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("contracts").select("*").order("created_at", { ascending: false });
+      const { data, error } = await supabase.from("contracts").select(DOCUMENT_COLUMNS.contracts).order("created_at", { ascending: false });
       if (error) throw error;
-      return data as Contract[];
+      return (await withAmounts("contracts", data)) as Contract[];
     },
   });
 
@@ -228,7 +229,7 @@ export default function Contracts() {
           file_name: contractData.file_name || null,
           file_type: contractData.file_type || null,
         } as any)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
       return data;
@@ -274,7 +275,7 @@ export default function Contracts() {
           file_type: contractData.file_type || null,
         } as any)
         .eq("id", id)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
       return data;
@@ -400,6 +401,7 @@ export default function Contracts() {
       customerGoals: '',
       scopeOfWork: contract.scope_of_work || '',
       costBreakdown: contract.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: contract.end_date || '',
       duration: '',
       createdAt: contract.start_date || new Date().toISOString(),
@@ -516,12 +518,14 @@ export default function Contracts() {
         return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
       };
 
-      // The contract as the client will see it, so they have a copy on file.
+      // The contract as the client will see it, so they have a copy on file. A
+      // sender without financial access can't render the pricing, so they send
+      // the link only.
       const contractTemplates = templates.filter(t => t.type === 'contract');
       const liveTemplate = selectedContract.template_id
         ? contractTemplates.find((template) => template.id === selectedContract.template_id)
         : contractTemplates[0];
-      const pdfAttachment = await contractPdfAttachment(
+      const pdfAttachment = !canViewFinancials ? null : await contractPdfAttachment(
         buildDisplayTemplate(selectedContract.content, liveTemplate || contractTemplates[0])?.content,
         buildContractPreviewData(selectedContract),
         { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email },

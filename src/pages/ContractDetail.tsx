@@ -38,6 +38,7 @@ import { ContractStatus } from '@/lib/types';
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from '@/lib/contract-portal-access';
 import { getContractExpiryInfo } from '@/lib/contract-alerts';
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 
 
@@ -123,9 +124,9 @@ export default function ContractDetail() {
   const { data: contract, isLoading: contractLoading, refetch: refetchContract } = useQuery({
     queryKey: ['contract', id],
     queryFn: async () => {
-      const { data, error } = await supabase.from('contracts').select('*').eq('id', id!).single();
+      const { data, error } = await supabase.from('contracts').select(DOCUMENT_COLUMNS.contracts).eq('id', id!).single();
       if (error) throw error;
-      return data;
+      return (await withAmounts('contracts', [data]))[0];
     },
     enabled: !!id,
   });
@@ -267,7 +268,7 @@ export default function ContractDetail() {
           file_type: formData.file_type || null,
         } as any)
         .eq('id', id!)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
       return data;
@@ -328,6 +329,7 @@ export default function ContractDetail() {
       customerGoals: '',
       scopeOfWork: contract.scope_of_work || '',
       costBreakdown: contract.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: contract.end_date || '',
       duration: '',
       createdAt: contract.start_date || new Date().toISOString(),
@@ -394,9 +396,11 @@ export default function ContractDetail() {
         return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
       };
 
-      // The contract as the client will see it, so they have a copy on file.
+      // The contract as the client will see it, so they have a copy on file. A
+      // sender without financial access can't render the pricing, so they send
+      // the link only.
       const pdfData = buildPreviewData();
-      const pdfAttachment = pdfData
+      const pdfAttachment = pdfData && canViewFinancials
         ? await contractPdfAttachment(getContractTemplate()?.content, pdfData, { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email })
         : null;
 

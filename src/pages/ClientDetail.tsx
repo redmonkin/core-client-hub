@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { ClientContacts } from '@/components/clients/ClientContacts';
 import { ClientLedger } from '@/components/clients/ClientLedger';
 import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 export default function ClientDetail() {
   const { id } = useParams();
@@ -62,10 +63,10 @@ export default function ClientDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .eq('client_id', id!);
       if (error) throw error;
-      return data;
+      return withAmounts('proposals', data);
     },
     enabled: !!id,
   });
@@ -75,10 +76,10 @@ export default function ClientDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('contracts')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.contracts)
         .eq('client_id', id!);
       if (error) throw error;
-      return data;
+      return withAmounts('contracts', data);
     },
     enabled: !!id,
   });

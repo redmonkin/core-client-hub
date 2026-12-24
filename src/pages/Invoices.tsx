@@ -57,6 +57,8 @@ import {
 import { exportToPdf, getPdfBase64 } from '@/lib/pdf-export';
 import { getOrCreateInvoicePortalAccess, regenerateInvoicePortalAccess, type PortalAccessResult } from '@/lib/invoice-portal-access';
 import { toast } from 'sonner';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 const formatCurrency = formatInvoiceCurrency;
 
@@ -190,9 +192,9 @@ export default function Invoices() {
   const { data: invoices = [], isLoading } = useQuery({
     queryKey: ['invoices', workspaceUserId],
     queryFn: async () => {
-      const { data, error } = await supabase.from('invoices').select('*').order('created_at', { ascending: false });
+      const { data, error } = await supabase.from('invoices').select(DOCUMENT_COLUMNS.invoices).order('created_at', { ascending: false });
       if (error) throw error;
-      return data as Invoice[];
+      return (await withAmounts('invoices', data)) as Invoice[];
     },
     enabled: !!workspaceUserId,
   });
@@ -246,9 +248,9 @@ export default function Invoices() {
   const { data: contracts = [] } = useQuery({
     queryKey: ['contracts-list', workspaceUserId],
     queryFn: async () => {
-      const { data, error } = await supabase.from('contracts').select('id, contract_type, client_id, project_id, value, start_date, end_date').order('created_at', { ascending: false });
+      const { data, error } = await supabase.from('contracts').select('id, contract_type, client_id, project_id, start_date, end_date').order('created_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('contracts', data);
     },
     enabled: !!workspaceUserId,
   });
@@ -660,9 +662,12 @@ export default function Invoices() {
       // Best-effort: a PDF-rendering hiccup shouldn't block getting the
       // invoice (and its portal link) to the client at all.
       let pdfAttachment: { filename: string; content: string } | null = null;
+      // Without financial access the line items can't be rendered: link only.
       try {
-        const base64 = await getPdfBase64(buildInvoicePdfHtml(sendingInvoice));
-        pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
+        if (canViewFinancials) {
+          const base64 = await getPdfBase64(buildInvoicePdfHtml(sendingInvoice));
+          pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
+        }
       } catch (pdfError) {
         console.error('Failed to attach invoice PDF, sending without it:', pdfError);
       }
@@ -752,7 +757,9 @@ export default function Invoices() {
   const buildInvoicePdfHtml = (invoice: Invoice, fresh?: { amount?: InvoiceAmount; paymentSummary?: PaymentSummary }): string => {
     const client = getClient(invoice.client_id);
     const amount = fresh?.amount ?? amountsByInvoice.get(invoice.id);
-    const { tableHtml } = buildInvoiceLineItemsHtml(invoice.cost_breakdown, invoice.currency);
+    const { tableHtml } = canViewFinancials
+      ? buildInvoiceLineItemsHtml(invoice.cost_breakdown, invoice.currency)
+      : { tableHtml: '<p><em>Line items are hidden: you don\'t have financial access.</em></p>' };
     const balanceDue = amount ? amount.total_amount - amount.amount_paid : null;
     const paymentSummary = fresh?.paymentSummary ?? paymentSummaryByInvoice.get(invoice.id);
     const fmt = (n: number) => formatCurrency(n, invoice.currency);
@@ -847,6 +854,10 @@ export default function Invoices() {
   };
 
   const handleDownloadPdf = async (invoice: Invoice) => {
+    if (!canViewFinancials) {
+      toast.error('You need financial access to download invoices');
+      return;
+    }
     try {
       await exportToPdf(buildInvoicePdfHtml(invoice), `${invoice.invoice_number}.pdf`);
     } catch (error: unknown) {
@@ -1216,10 +1227,12 @@ export default function Invoices() {
             </div>
             <div className="space-y-2">
               <Label>Line Items</Label>
-              <InvoiceLineItems
-                value={form.cost_breakdown}
-                onChange={(value) => setForm((prev) => ({ ...prev, cost_breakdown: value }))}
-              />
+              {editingId && !canViewFinancials ? <HiddenAmountsNote /> : (
+                <InvoiceLineItems
+                  value={form.cost_breakdown}
+                  onChange={(value) => setForm((prev) => ({ ...prev, cost_breakdown: value }))}
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label>Notes</Label>
