@@ -47,7 +47,7 @@ import {
 import { ContractFormDialog } from "@/components/contracts/ContractFormDialog";
 import { ProposalPreviewDialog } from "@/components/proposals/ProposalPreviewDialog";
 import { ProposalData, buildDisplayTemplate } from "@/lib/proposal-utils";
-import { contractPdfAttachment } from "@/lib/contract-pdf";
+import { documentPdfAttachment, fetchPdfBranding, uploadedContractAttachment } from "@/lib/document-pdf";
 import { useTemplates, Template } from "@/hooks/useTemplates";
 import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
@@ -59,7 +59,7 @@ import { ContractStatus } from "@/lib/types";
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from "@/lib/contract-portal-access";
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
 import { getContractExpiryInfo } from "@/lib/contract-alerts";
-import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
 
 // "Aug 24 – Oct 28, 2026", but "Oct 28, 2026 – Oct 28, 2027" when the years differ.
 const formatDateRange = (start: Date, end: Date) =>
@@ -499,6 +499,23 @@ export default function Contracts() {
 
     setIsSending(true);
     try {
+      // The contract as the client will see it, made before anything else so a
+      // failure stops the email and leaves the current portal link alone.
+      const amounts = await amountsForSending('contracts', selectedContract.id);
+      const { branding: brandingData, letterhead } = await fetchPdfBranding(workspaceUserId);
+      const contractTemplates = templates.filter(t => t.type === 'contract');
+      const liveTemplate = selectedContract.template_id
+        ? contractTemplates.find((template) => template.id === selectedContract.template_id)
+        : contractTemplates[0];
+      const pdfAttachment = selectedContract.is_external && selectedContract.file_url
+        ? await uploadedContractAttachment(selectedContract.file_url, selectedContract.file_name)
+        : await documentPdfAttachment(
+            'contract',
+            buildDisplayTemplate(selectedContract.content, liveTemplate || contractTemplates[0])?.content,
+            { ...buildContractPreviewData(selectedContract), costBreakdown: amounts.cost_breakdown || '' },
+            letterhead,
+          );
+
       // Reuse existing portal link by default; regenerate only if user opted in
       const portal = regenerateBeforeSend
         ? await regenerateContractPortalAccess(selectedContract.id, window.location.origin)
@@ -506,36 +523,15 @@ export default function Contracts() {
       const portalLink = portal.link;
       const password = portal.password; // null when reusing existing token
 
-      const { data: brandingData } = await supabase
-        .from('branding_settings')
-        .select('support_email, company_name, company_logo_url, primary_color, website_url')
-        .eq('user_id', user?.id)
-        .maybeSingle();
-
-
-
       const formatCurrency = (amount: number): string => {
         return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
       };
-
-      // The contract as the client will see it, so they have a copy on file. A
-      // sender without financial access can't render the pricing, so they send
-      // the link only.
-      const contractTemplates = templates.filter(t => t.type === 'contract');
-      const liveTemplate = selectedContract.template_id
-        ? contractTemplates.find((template) => template.id === selectedContract.template_id)
-        : contractTemplates[0];
-      const pdfAttachment = !canViewFinancials ? null : await contractPdfAttachment(
-        buildDisplayTemplate(selectedContract.content, liveTemplate || contractTemplates[0])?.content,
-        buildContractPreviewData(selectedContract),
-        { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email },
-      );
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
         body: {
           type: 'contract_sent',
           recipientEmail: clientEmail,
-          attachments: pdfAttachment ? [pdfAttachment] : undefined,
+          attachments: [pdfAttachment],
           recipientName: clientName,
           data: {
             contractId: selectedContract.id,
@@ -543,7 +539,7 @@ export default function Contracts() {
             contractType: selectedContract.contract_type,
             startDate: selectedContract.start_date,
             endDate: selectedContract.end_date,
-            totalAmount: selectedContract.value ? formatCurrency(selectedContract.value) : null,
+            totalAmount: Number(amounts.value) ? formatCurrency(Number(amounts.value)) : null,
             renewalFrequency: renewalLabel(selectedContract.renewal_frequency),
             senderName: user?.user_metadata?.full_name || 'Your Team',
             senderCompany: brandingData?.company_name || null,

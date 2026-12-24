@@ -80,6 +80,8 @@ export function proposalEmail(d: {
   portalPassword?: string | null;
   supportEmail?: string | null;
   isReminder?: boolean;
+  /** A PDF copy of the proposal is attached to the email. */
+  pdfAttached?: boolean;
   customSubject?: string | null;
   customIntro?: string | null;
 }): Email {
@@ -97,6 +99,7 @@ export function proposalEmail(d: {
       highlight: d.totalAmount ? { label: "Total investment", value: d.totalAmount } : null,
       rows: [["Project", d.projectName], ["Objectives", d.objectives], ["Valid until", validUntil]],
     }) +
+    (d.pdfAttached ? paragraphHtml("The full proposal is attached as a PDF.", { small: true, muted: true }) : "") +
     button(d.portalLink, "View proposal", d.brand) +
     portalPassword(d.portalLink ? d.portalPassword : null) +
     questions(d.supportEmail) +

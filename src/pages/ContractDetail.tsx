@@ -33,12 +33,12 @@ import { toast } from 'sonner';
 import { ContractFormDialog } from '@/components/contracts/ContractFormDialog';
 import { ProposalPreviewDialog } from '@/components/proposals/ProposalPreviewDialog';
 import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
-import { contractPdfAttachment } from '@/lib/contract-pdf';
+import { documentPdfAttachment, fetchPdfBranding, uploadedContractAttachment } from '@/lib/document-pdf';
 import { ContractStatus } from '@/lib/types';
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from '@/lib/contract-portal-access';
 import { getContractExpiryInfo } from '@/lib/contract-alerts';
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
-import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
 
 
 
@@ -378,37 +378,34 @@ export default function ContractDetail() {
     if (!contract || !client?.email) return;
     setIsSending(true);
     try {
+      // The contract as the client will see it, made before anything else so a
+      // failure stops the email and leaves the current portal link alone.
+      const amounts = await amountsForSending('contracts', contract.id);
+      const { branding: brandingData, letterhead } = await fetchPdfBranding(workspaceUserId);
+      const pdfAttachment = contract.is_external && contract.file_url
+        ? await uploadedContractAttachment(contract.file_url, contract.file_name)
+        : await documentPdfAttachment(
+            'contract',
+            getContractTemplate()?.content,
+            { ...buildPreviewData()!, costBreakdown: amounts.cost_breakdown || '' },
+            letterhead,
+          );
+
       const portal = regenerateBeforeSend
         ? await regenerateContractPortalAccess(contract.id, window.location.origin)
         : await getOrCreateContractPortalAccess(contract.id, window.location.origin);
       const portalLink = portal.link;
       const password = portal.password;
 
-      const { data: brandingData } = await supabase
-        .from('branding_settings')
-        .select('support_email, company_name, company_logo_url, primary_color, website_url')
-        .eq('user_id', user?.id)
-        .maybeSingle();
-
-
-
       const formatCurrency = (amount: number): string => {
         return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
       };
-
-      // The contract as the client will see it, so they have a copy on file. A
-      // sender without financial access can't render the pricing, so they send
-      // the link only.
-      const pdfData = buildPreviewData();
-      const pdfAttachment = pdfData && canViewFinancials
-        ? await contractPdfAttachment(getContractTemplate()?.content, pdfData, { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email })
-        : null;
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
         body: {
           type: 'contract_sent',
           recipientEmail: client.email,
-          attachments: pdfAttachment ? [pdfAttachment] : undefined,
+          attachments: [pdfAttachment],
           recipientName: client.primary_contact_name || client.client_name,
           data: {
             contractId: contract.id,
@@ -416,7 +413,7 @@ export default function ContractDetail() {
             contractType: contract.contract_type,
             startDate: contract.start_date,
             endDate: contract.end_date,
-            totalAmount: contract.value ? formatCurrency(contract.value) : null,
+            totalAmount: Number(amounts.value) ? formatCurrency(Number(amounts.value)) : null,
             renewalFrequency: renewalLabel(contract.renewal_frequency),
             senderName: user?.user_metadata?.full_name || 'Your Team',
             senderCompany: brandingData?.company_name || null,

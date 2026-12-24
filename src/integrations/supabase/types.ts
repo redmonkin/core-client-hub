@@ -1805,6 +1805,18 @@ export type Database = {
           user_id: string
         }[]
       }
+      get_sending_amounts: {
+        Args: { _id: string; _kind: string }
+        Returns: {
+          amount_paid: number | null
+          cost_breakdown: string | null
+          last_payment_date: string | null
+          payment_count: number
+          tax_deducted: number | null
+          total_amount: number | null
+          value: number | null
+        }[]
+      }
       get_workspace_role: {
         Args: { _owner_id: string; _user_id: string }
         Returns: string

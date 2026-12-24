@@ -41,3 +41,15 @@ export async function withAmounts<K extends AmountKind, T extends { id: string }
       : { ...row, cost_breakdown }) as T & Amounts<K>;
   });
 }
+
+/**
+ * The amounts for a document that's about to be emailed. Anyone allowed to send
+ * it gets them, with or without financial access: the client's PDF must be complete.
+ */
+export async function amountsForSending(kind: 'proposals' | 'contracts' | 'invoices', id: string) {
+  const { data, error } = await supabase.rpc('get_sending_amounts', { _kind: kind as string, _id: id });
+  if (error) throw error;
+  const row = data?.[0];
+  if (!row) throw new Error("You don't have permission to send this document");
+  return row;
+}

@@ -59,7 +59,8 @@ import { ProposalData, buildDisplayTemplate } from '@/lib/proposal-utils';
 import { useTemplates, Template } from '@/hooks/useTemplates';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { differenceInCalendarDays } from 'date-fns';
-import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
+import { documentPdfAttachment, fetchPdfBranding } from '@/lib/document-pdf';
 
 type ExpiryInfo = { kind: 'expired' | 'expiring'; days: number; label: string } | null;
 
@@ -353,28 +354,7 @@ export default function Proposals() {
       return;
     }
     // Open preview dialog — user can export PDF from there
-    const client = clients.find(c => c.id === proposal.client_id);
-    const project = projects.find(p => p.id === proposal.project_id);
-    
-    setPreviewProposalData({
-      title: proposal.title,
-      clientName: client?.primary_contact_name || client?.client_name || '',
-      clientDesignation: client?.designation || '',
-      clientEmail: client?.email || '',
-      clientPhone: client?.phone || '',
-      companyName: client?.company_name || client?.client_name || '',
-      companyAddress: client?.billing_address || '',
-      projectName: project?.project_name || '',
-      projectWebsite: '',
-      customerGoals: proposal.customer_goals || '',
-      scopeOfWork: proposal.scope_of_work || '',
-      costBreakdown: proposal.cost_breakdown || '',
-      costsHidden: !canViewFinancials,
-      validityDate: proposal.validity_date || '',
-      duration: proposal.duration || '',
-      createdAt: new Date().toISOString(),
-      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
-    });
+    setPreviewProposalData(buildPreviewData(proposal));
     const liveTemplate = proposal.template_id ? templates.find(t => t.id === proposal.template_id) : null;
     setPreviewTemplate(buildDisplayTemplate(proposal.content, liveTemplate || proposalTemplates[0]));
     setIsPreviewOpen(true);
@@ -431,28 +411,7 @@ export default function Proposals() {
       toast.error('No proposal templates found. Create a template first.');
       return;
     }
-    const client = clients.find(c => c.id === proposal.client_id);
-    const project = projects.find(p => p.id === proposal.project_id);
-    
-    setPreviewProposalData({
-      title: proposal.title,
-      clientName: client?.primary_contact_name || client?.client_name || '',
-      clientDesignation: client?.designation || '',
-      clientEmail: client?.email || '',
-      clientPhone: client?.phone || '',
-      companyName: client?.company_name || client?.client_name || '',
-      companyAddress: client?.billing_address || '',
-      projectName: project?.project_name || '',
-      projectWebsite: '',
-      customerGoals: proposal.customer_goals || '',
-      scopeOfWork: proposal.scope_of_work || '',
-      costBreakdown: proposal.cost_breakdown || '',
-      costsHidden: !canViewFinancials,
-      validityDate: proposal.validity_date || '',
-      duration: proposal.duration || '',
-      createdAt: new Date().toISOString(),
-      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
-    });
+    setPreviewProposalData(buildPreviewData(proposal));
     const liveTemplate = proposal.template_id ? templates.find(t => t.id === proposal.template_id) : null;
     setPreviewTemplate(buildDisplayTemplate(proposal.content, liveTemplate || proposalTemplates[0]));
     setIsPreviewOpen(true);
@@ -499,6 +458,30 @@ export default function Proposals() {
     } catch { return ''; }
   };
 
+  const buildPreviewData = (proposal: Proposal): ProposalData => {
+    const client = clients.find(c => c.id === proposal.client_id);
+    const project = projects.find(p => p.id === proposal.project_id);
+    return {
+      title: proposal.title,
+      clientName: client?.primary_contact_name || client?.client_name || '',
+      clientDesignation: client?.designation || '',
+      clientEmail: client?.email || '',
+      clientPhone: client?.phone || '',
+      companyName: client?.company_name || client?.client_name || '',
+      companyAddress: client?.billing_address || '',
+      projectName: project?.project_name || '',
+      projectWebsite: '',
+      customerGoals: proposal.customer_goals || '',
+      scopeOfWork: proposal.scope_of_work || '',
+      costBreakdown: proposal.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
+      validityDate: proposal.validity_date || '',
+      duration: proposal.duration || '',
+      createdAt: new Date().toISOString(),
+      approvedDate: proposal.status === 'approved' ? proposal.updated_at : '',
+    };
+  };
+
   const confirmSendEmail = async () => {
     if (!selectedProposal) return;
     
@@ -512,17 +495,26 @@ export default function Proposals() {
 
     setIsSending(true);
     try {
+      // The proposal as the client will see it, made before anything else so a
+      // failure stops the email and leaves the current portal link alone.
+      const amounts = await amountsForSending('proposals', selectedProposal.id);
+      const { branding: brandingData, letterhead } = await fetchPdfBranding(workspaceUserId);
+      const proposalTemplates = templates.filter(t => t.type === 'proposal');
+      const liveTemplate = selectedProposal.template_id
+        ? proposalTemplates.find(t => t.id === selectedProposal.template_id)
+        : proposalTemplates[0];
+      const pdfAttachment = await documentPdfAttachment(
+        'proposal',
+        buildDisplayTemplate(selectedProposal.content, liveTemplate || proposalTemplates[0])?.content,
+        { ...buildPreviewData(selectedProposal), costBreakdown: amounts.cost_breakdown || '' },
+        letterhead,
+      );
+
       // Reuse existing portal link by default; regenerate only if user opted in
       const portal = regenerateBeforeSend
         ? await regenerateProposalPortalAccess(selectedProposal.id, window.location.origin)
         : await getOrCreateProposalPortalAccess(selectedProposal.id, window.location.origin);
 
-      // Fetch support email from branding settings
-      const { data: brandingData } = await supabase
-        .from('branding_settings')
-        .select('support_email')
-        .eq('user_id', user?.id)
-        .maybeSingle();
 
       const { data, error } = await supabase.functions.invoke('send-proposal-email', {
         body: {
@@ -531,7 +523,8 @@ export default function Proposals() {
           clientName,
           proposalTitle: selectedProposal.title,
           customerGoals: selectedProposal.customer_goals,
-          totalAmount: canViewFinancials ? calculateTotal(selectedProposal.cost_breakdown) : null,
+          totalAmount: calculateTotal(amounts.cost_breakdown),
+          attachments: [pdfAttachment],
           validityDate: selectedProposal.validity_date,
           portalLink: portal.link,
           portalPassword: portal.password,
@@ -550,10 +543,6 @@ export default function Proposals() {
 
       // Log email sent in status history
       const previousStatus = selectedProposal.status;
-      const proposalTemplates = templates.filter(t => t.type === 'proposal');
-      const liveTemplate = selectedProposal.template_id
-        ? proposalTemplates.find(t => t.id === selectedProposal.template_id)
-        : proposalTemplates[0];
       const updatePayload: TablesUpdate<'proposals'> = {};
       if (previousStatus === 'draft') updatePayload.status = 'sent';
       // Freeze the template content on first send so later template edits don't

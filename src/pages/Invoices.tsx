@@ -57,7 +57,7 @@ import {
 import { exportToPdf, getPdfBase64 } from '@/lib/pdf-export';
 import { getOrCreateInvoicePortalAccess, regenerateInvoicePortalAccess, type PortalAccessResult } from '@/lib/invoice-portal-access';
 import { toast } from 'sonner';
-import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
 import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 const formatCurrency = formatInvoiceCurrency;
@@ -562,11 +562,11 @@ export default function Invoices() {
       });
 
       if (willSendThankYou) {
-        // Attach the invoice as it stands after this payment, stamped PAID (or
-        // PARTIALLY PAID). Best-effort, like the invoice email: a rendering
-        // failure shouldn't hold back the thank-you note.
-        let pdfAttachment: { filename: string; content: string } | null = null;
+        // The payment is saved by now, so a failure below is about the email only
+        // and must not read as "record it again".
         try {
+          // The invoice as it stands after this payment, stamped PAID (or
+          // PARTIALLY PAID).
           const [{ data: freshAmount }, { data: freshPayments }] = await Promise.all([
             supabase.from('invoice_amounts').select('*').eq('invoice_id', payingInvoice.id).maybeSingle(),
             supabase.from('invoice_payments').select('invoice_id, amount, tax_deducted_amount, payment_date').eq('invoice_id', payingInvoice.id),
@@ -575,30 +575,31 @@ export default function Invoices() {
             amount: (freshAmount as InvoiceAmount | null) ?? undefined,
             paymentSummary: summarizePayments((freshPayments || []) as InvoicePayment[]).get(payingInvoice.id),
           }));
-          pdfAttachment = { filename: `${payingInvoice.invoice_number}.pdf`, content: base64 };
-        } catch (pdfError) {
-          console.error('Failed to attach paid invoice PDF, sending without it:', pdfError);
-        }
+          const pdfAttachment = { filename: `${payingInvoice.invoice_number}.pdf`, content: base64 };
 
-        const { error } = await supabase.functions.invoke('send-notification-email', {
-          body: {
-            type: 'invoice_paid',
-            recipientEmail: '',
-            recipientName: '',
-            ccEmails: user?.email ? [user.email] : [],
-            attachments: pdfAttachment ? [pdfAttachment] : undefined,
-            data: {
-              invoiceId: payingInvoice.id,
-              invoiceNumber: payingInvoice.invoice_number,
-              totalAmount: formatCurrency(settledAmount),
-              thankYouMessage,
-              senderName: user?.user_metadata?.full_name || null,
-              senderCompany: branding?.company_name || null,
+          const { error } = await supabase.functions.invoke('send-notification-email', {
+            body: {
+              type: 'invoice_paid',
+              recipientEmail: '',
+              recipientName: '',
+              ccEmails: user?.email ? [user.email] : [],
+              attachments: [pdfAttachment],
+              data: {
+                invoiceId: payingInvoice.id,
+                invoiceNumber: payingInvoice.invoice_number,
+                totalAmount: formatCurrency(settledAmount),
+                thankYouMessage,
+                senderName: user?.user_metadata?.full_name || null,
+                senderCompany: branding?.company_name || null,
+              },
             },
-          },
-        });
-        if (error) throw error;
-        toast.success(`Payment recorded — thank-you email sent to ${client!.client_name}`);
+          });
+          if (error) throw error;
+          toast.success(`Payment recorded — thank-you email sent to ${client!.client_name}`);
+        } catch (emailError: unknown) {
+          console.error('Thank-you email failed:', emailError);
+          toast.error('Payment recorded, but the thank-you email could not be sent: ' + (emailError instanceof Error ? emailError.message : String(emailError)));
+        }
       } else {
         toast.success('Payment recorded');
       }
@@ -655,22 +656,30 @@ export default function Invoices() {
     if (!client) return;
     setIsSending(true);
     try {
-      const portal = await getOrCreateInvoicePortalAccess(sendingInvoice.id, window.location.origin);
-      const amount = amountsByInvoice.get(sendingInvoice.id);
+      // Clients work from the attachment, so a PDF that can't be made stops the
+      // email. Senders without financial access still send the full invoice.
+      const sending = await amountsForSending('invoices', sendingInvoice.id);
+      const amount: InvoiceAmount | undefined = sending.total_amount != null
+        ? { invoice_id: sendingInvoice.id, total_amount: Number(sending.total_amount), amount_paid: Number(sending.amount_paid ?? 0) }
+        : undefined;
       const balanceDue = amount ? amount.total_amount - amount.amount_paid : null;
-
-      // Best-effort: a PDF-rendering hiccup shouldn't block getting the
-      // invoice (and its portal link) to the client at all.
-      let pdfAttachment: { filename: string; content: string } | null = null;
-      // Without financial access the line items can't be rendered: link only.
-      try {
-        if (canViewFinancials) {
-          const base64 = await getPdfBase64(buildInvoicePdfHtml(sendingInvoice));
-          pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
-        }
-      } catch (pdfError) {
-        console.error('Failed to attach invoice PDF, sending without it:', pdfError);
-      }
+      const base64 = await getPdfBase64(buildInvoicePdfHtml(
+        { ...sendingInvoice, cost_breakdown: sending.cost_breakdown },
+        {
+          forSending: true,
+          amount,
+          paymentSummary: sending.payment_count > 0 && sending.last_payment_date
+            ? {
+                paid: amount?.amount_paid ?? 0,
+                taxDeducted: Number(sending.tax_deducted ?? 0),
+                lastPaymentDate: sending.last_payment_date,
+                count: sending.payment_count,
+              }
+            : undefined,
+        },
+      ));
+      const pdfAttachment = { filename: `${sendingInvoice.invoice_number}.pdf`, content: base64 };
+      const portal = await getOrCreateInvoicePortalAccess(sendingInvoice.id, window.location.origin);
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
         body: {
@@ -680,7 +689,7 @@ export default function Invoices() {
           recipientEmail: '',
           recipientName: '',
           ccEmails: [...(selectedCcEmails.length > 0 ? selectedCcEmails : []), ...(user?.email ? [user.email] : [])].filter((v, i, a) => a.indexOf(v) === i),
-          attachments: pdfAttachment ? [pdfAttachment] : undefined,
+          attachments: [pdfAttachment],
           data: {
             invoiceId: sendingInvoice.id,
             invoiceNumber: sendingInvoice.invoice_number,
@@ -754,10 +763,10 @@ export default function Invoices() {
 
   // `fresh` passes amounts read straight after recording a payment, before the
   // cached queries above have refetched.
-  const buildInvoicePdfHtml = (invoice: Invoice, fresh?: { amount?: InvoiceAmount; paymentSummary?: PaymentSummary }): string => {
+  const buildInvoicePdfHtml = (invoice: Invoice, fresh?: { amount?: InvoiceAmount; paymentSummary?: PaymentSummary; forSending?: boolean }): string => {
     const client = getClient(invoice.client_id);
     const amount = fresh?.amount ?? amountsByInvoice.get(invoice.id);
-    const { tableHtml } = canViewFinancials
+    const { tableHtml } = canViewFinancials || fresh?.forSending
       ? buildInvoiceLineItemsHtml(invoice.cost_breakdown, invoice.currency)
       : { tableHtml: '<p><em>Line items are hidden: you don\'t have financial access.</em></p>' };
     const balanceDue = amount ? amount.total_amount - amount.amount_paid : null;

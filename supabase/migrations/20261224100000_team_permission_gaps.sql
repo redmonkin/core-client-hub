@@ -39,6 +39,59 @@ $$;
 REVOKE ALL ON FUNCTION public.get_document_amounts(text, uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_document_amounts(text, uuid[]) TO authenticated, service_role;
 
+-- The figures for a document about to be emailed. Clients get the PDF as an
+-- attachment, so whoever may send a document gets its amounts for that, even
+-- without financial access. Read-only members don't.
+CREATE OR REPLACE FUNCTION public.get_sending_amounts(_kind text, _id uuid)
+RETURNS TABLE(
+  cost_breakdown text, value numeric, total_amount numeric, amount_paid numeric,
+  tax_deducted numeric, payment_count integer, last_payment_date date
+)
+LANGUAGE plpgsql
+STABLE SECURITY DEFINER
+SET search_path TO 'public'
+AS $$
+DECLARE
+  _owner uuid;
+  _cost text;
+  _value numeric;
+BEGIN
+  IF _kind = 'proposals' THEN
+    SELECT d.user_id, d.cost_breakdown INTO _owner, _cost FROM public.proposals d WHERE d.id = _id;
+  ELSIF _kind = 'contracts' THEN
+    SELECT d.user_id, d.cost_breakdown, d.value INTO _owner, _cost, _value FROM public.contracts d WHERE d.id = _id;
+  ELSIF _kind = 'invoices' THEN
+    SELECT d.user_id, d.cost_breakdown INTO _owner, _cost FROM public.invoices d WHERE d.id = _id;
+  ELSE
+    RAISE EXCEPTION 'unknown document kind';
+  END IF;
+
+  IF _owner IS NULL
+    OR _owner NOT IN (SELECT public.get_accessible_user_ids(auth.uid()))
+    OR NOT coalesce(public.has_permission(auth.uid(), _owner, _kind, 'update'), false)
+  THEN
+    RETURN;
+  END IF;
+
+  IF _kind = 'invoices' THEN
+    RETURN QUERY
+      SELECT _cost, NULL::numeric, a.total_amount::numeric, a.amount_paid::numeric,
+             p.tax, coalesce(p.n, 0), p.last_date
+      FROM (SELECT 1) AS one
+      LEFT JOIN public.invoice_amounts a ON a.invoice_id = _id
+      LEFT JOIN (
+        SELECT sum(coalesce(ip.tax_deducted_amount, 0))::numeric AS tax, count(*)::integer AS n,
+               max(ip.payment_date)::date AS last_date
+        FROM public.invoice_payments ip WHERE ip.invoice_id = _id
+      ) p ON true;
+  ELSE
+    RETURN QUERY SELECT _cost, _value, NULL::numeric, NULL::numeric, NULL::numeric, 0, NULL::date;
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.get_sending_amounts(text, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_sending_amounts(text, uuid) TO authenticated, service_role;
+
 -- Someone who can't see the amounts can still edit the rest of a document;
 -- saving it must not wipe or change figures they were never shown.
 CREATE OR REPLACE FUNCTION public.guard_document_amounts()
