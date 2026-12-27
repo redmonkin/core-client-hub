@@ -86,7 +86,7 @@ Deno.serve(async (req) => {
     }
 
     // Validate the attachment before creating anything, so a rejected file
-    // doesn't leave behind an orphan client/project.
+    // doesn't leave behind an orphan lead.
     let attachmentUpload: { binary: Uint8Array; name: string; type: string } | null = null;
     if (attachment && typeof attachment === "object" && attachment.data && attachment.name && attachment.type) {
       const fileType = String(attachment.type);
@@ -142,106 +142,52 @@ Deno.serve(async (req) => {
     const safeEmail = email.trim().slice(0, 255);
     const safePhone = (phone && typeof phone === "string") ? phone.trim().slice(0, 50) : null;
     const safeCompany = (company_name && typeof company_name === "string") ? company_name.trim().slice(0, 255) : null;
-    const safeProjectName = (project_name && typeof project_name === "string") ? project_name.trim().slice(0, 255) : `${safeName}'s Project`;
+    const safeProjectName = (project_name && typeof project_name === "string") ? project_name.trim().slice(0, 255) : `Enquiry from ${safeName}`;
     const safeProjectType = ["one-time", "amc", "retainer", "hourly"].includes(project_type) ? project_type : "one-time";
 
-    // 1. Check if client already exists (by email + user_id)
-    const { data: existingClient } = await supabase
-      .from("clients")
-      .select("id")
-      .eq("user_id", user_id)
-      .eq("email", safeEmail)
-      .maybeSingle();
-
-    let clientId: string;
-
-    if (existingClient) {
-      clientId = existingClient.id;
-    } else {
-      const { data: client, error: clientError } = await supabase
-        .from("clients")
-        .insert({
-          user_id,
-          client_name: safeName,
-          email: safeEmail,
-          phone: safePhone,
-          company_name: safeCompany,
-          status: "pending-review",
-        })
-        .select()
-        .single();
-
-      if (clientError) throw clientError;
-      clientId = client.id;
-    }
-
-    // 2. Create project with "new-request" status
-    const { data: project, error: projectError } = await supabase
-      .from("projects")
-      .insert({
-        user_id,
-        client_id: clientId,
-        project_name: safeProjectName,
-        project_type: safeProjectType,
-        status: "new-request",
-      })
-      .select()
-      .single();
-
-    if (projectError) throw projectError;
-
-    // 3. Optional file attachment upload
-    let attachmentInfo: { url: string; name: string; type: string } | null = null;
-    if (attachmentUpload) {
-      try {
-        const path = `${user_id}/portfolio-leads/${project.id}/${Date.now()}_${attachmentUpload.name}`;
-        const { error: upErr } = await supabase.storage
-          .from("project-attachments")
-          .upload(path, attachmentUpload.binary, { contentType: attachmentUpload.type, upsert: false });
-        if (upErr) throw upErr;
-        attachmentInfo = { url: path, name: attachmentUpload.name, type: attachmentUpload.type };
-      } catch (e) {
-        console.error("Attachment upload failed:", e);
-      }
-    }
-
-    // 4. Store questionnaire answers as a project note
-    if (questionnaire && typeof questionnaire === "object" && Object.keys(questionnaire).length > 0) {
-      const noteContent = Object.entries(questionnaire)
+    // Questionnaire answers, as plain text on the lead
+    const answers = questionnaire && typeof questionnaire === "object"
+      ? Object.entries(questionnaire)
         .filter(([, v]) => typeof v === "string" && (v as string).trim())
-        .map(([question, answer]) => {
-          const q = String(question).slice(0, 500);
-          const a = String(answer).slice(0, 2000);
-          return `**${q}**\n${a}`;
-        })
-        .join("\n\n---\n\n");
+        .slice(0, 50)
+        .map(([question, answer]) => `${String(question).slice(0, 500)}\n${String(answer).trim().slice(0, 2000)}`)
+        .join("\n\n")
+      : "";
 
-      if (noteContent || attachmentInfo) {
-        const { error: noteError } = await supabase
-          .from("project_notes")
-          .insert({
-            project_id: project.id,
-            user_id,
-            content: `📋 Client Questionnaire Response\n\n${noteContent}`,
-            file_url: attachmentInfo?.url ?? null,
-            file_name: attachmentInfo?.name ?? null,
-            file_type: attachmentInfo?.type ?? null,
-          });
+    const leadId = crypto.randomUUID();
 
-        if (noteError) throw noteError;
+    // Optional attachment. A failed upload doesn't lose the enquiry.
+    let file: { file_url: string; file_name: string; file_type: string } | null = null;
+    if (attachmentUpload) {
+      const path = `${user_id}/portfolio-leads/${leadId}/${Date.now()}_${attachmentUpload.name}`;
+      const { error: uploadError } = await supabase.storage
+        .from("project-attachments")
+        .upload(path, attachmentUpload.binary, { contentType: attachmentUpload.type, upsert: false });
+      if (uploadError) {
+        console.error("Attachment upload failed:", uploadError);
+      } else {
+        file = { file_url: path, file_name: attachmentUpload.name, file_type: attachmentUpload.type };
       }
-    } else if (attachmentInfo) {
-      await supabase
-        .from("project_notes")
-        .insert({
-          project_id: project.id,
-          user_id,
-          content: `📎 Client uploaded an attachment`,
-          file_url: attachmentInfo.url,
-          file_name: attachmentInfo.name,
-          file_type: attachmentInfo.type,
-        });
     }
+
+    // The enquiry becomes a lead. The client and project are only created when
+    // the lead is won (convert_lead). The owner is notified by a trigger.
+    const { error: leadError } = await supabase.from("leads").insert({
+      id: leadId,
+      user_id,
+      title: safeProjectName || `Enquiry from ${safeName}`,
+      contact_name: safeName,
+      company_name: safeCompany,
+      email: safeEmail,
+      phone: safePhone,
+      source: "portfolio",
+      project_type: safeProjectType,
+      details: answers || null,
+      next_step: "Reply to the enquiry",
+      next_step_date: new Date().toISOString().split("T")[0],
+      ...(file ?? {}),
+    });
+    if (leadError) throw leadError;
 
     return new Response(
       JSON.stringify({ success: true }),

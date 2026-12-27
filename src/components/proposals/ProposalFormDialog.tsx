@@ -22,6 +22,8 @@ import { ScopeOfWorkEditor } from './ScopeOfWorkEditor';
 import { CostBreakdownTable } from './CostBreakdownTable';
 import { FileText, IndianRupee, Settings, LayoutTemplate } from 'lucide-react';
 import { Template } from '@/hooks/useTemplates';
+import { useWorkspaceUser } from '@/hooks/useWorkspaceUser';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 type ProposalStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'change_requested';
 
@@ -86,6 +88,7 @@ export function ProposalFormDialog({
   isSubmitting = false,
   mode = 'create',
 }: ProposalFormDialogProps) {
+  const { canViewFinancials } = useWorkspaceUser();
   const [formData, setFormData] = useState<ProposalFormData>(initialData || emptyFormData);
   const [activeTab, setActiveTab] = useState('details');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(initialTemplateId);
@@ -292,10 +295,12 @@ export function ProposalFormDialog({
                   <p className="text-sm text-muted-foreground">
                     Add line items with quantity, pricing, and optional discounts.
                   </p>
-                  <CostBreakdownTable
-                    value={formData.costBreakdown}
-                    onChange={(value) => setFormData({ ...formData, costBreakdown: value })}
-                  />
+                  {mode === 'edit' && !canViewFinancials ? <HiddenAmountsNote /> : (
+                    <CostBreakdownTable
+                      value={formData.costBreakdown}
+                      onChange={(value) => setFormData({ ...formData, costBreakdown: value })}
+                    />
+                  )}
                 </div>
               </TabsContent>
             </div>

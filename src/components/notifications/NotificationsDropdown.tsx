@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Bell, Check, Loader2, FileText, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, Check, Loader2, FileText, Target, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -30,6 +31,7 @@ type Notification = {
 export function NotificationsDropdown({ align = 'end' }: { align?: 'start' | 'end' } = {}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
 
   const { data: notifications = [], isLoading } = useQuery({
@@ -125,6 +127,8 @@ export function NotificationsDropdown({ align = 'end' }: { align?: 'start' | 'en
         return <Check className="h-4 w-4 text-green-500" />;
       case 'proposal_rejected':
         return <X className="h-4 w-4 text-red-500" />;
+      case 'lead_new':
+        return <Target className="h-4 w-4 text-primary" />;
       default:
         return <Bell className="h-4 w-4 text-muted-foreground" />;
     }
@@ -133,6 +137,10 @@ export function NotificationsDropdown({ align = 'end' }: { align?: 'start' | 'en
   const handleNotificationClick = (notification: Notification) => {
     if (!notification.read) {
       markAsReadMutation.mutate(notification.id);
+    }
+    if (notification.reference_type === 'lead' && notification.reference_id) {
+      setOpen(false);
+      navigate(`/leads/${notification.reference_id}`);
     }
   };
 

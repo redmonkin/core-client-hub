@@ -2,11 +2,15 @@
 // download (Settings). Reads go through the normal client, so row-level
 // security applies: an owner gets exactly what they can already see.
 import { supabase } from "@/integrations/supabase/client";
+import { DOCUMENT_COLUMNS, withAmounts, type AmountKind } from "@/lib/document-amounts";
 
 type Row = Record<string, unknown>;
 
 /** Tables keyed by the workspace owner's id, in the order they're exported. */
 const OWNER_TABLES = [
+  "leads",
+  "lead_amounts",
+  "lead_activities",
   "clients",
   "client_contacts",
   "projects",
@@ -14,6 +18,8 @@ const OWNER_TABLES = [
   "proposals",
   "proposal_status_history",
   "contracts",
+  "amc_terms",
+  "amc_rates",
   "contract_status_history",
   "invoices",
   "invoice_items",
@@ -39,6 +45,9 @@ const CHILD_TABLES = [
 
 // Access tokens and password hashes for client links are deliberately left out.
 
+/** Tables whose key is their parent's id. */
+const ID_COLUMNS: Record<string, string> = { lead_amounts: "lead_id", amc_terms: "contract_id", amc_rates: "contract_id" };
+
 const PAGE_SIZE = 1000;
 const ID_CHUNK = 100;
 
@@ -48,17 +57,18 @@ const db = supabase as any;
 
 async function fetchAll(table: string, column: string, values: string[]): Promise<Row[]> {
   const rows: Row[] = [];
+  const amountKind = table in DOCUMENT_COLUMNS ? (table as AmountKind) : null;
   for (let i = 0; i < values.length; i += ID_CHUNK) {
     const chunk = values.slice(i, i + ID_CHUNK);
     for (let from = 0; ; from += PAGE_SIZE) {
       const { data, error } = await db
         .from(table)
-        .select("*")
+        .select(amountKind ? DOCUMENT_COLUMNS[amountKind] : "*")
         .in(column, chunk)
-        .order("id", { ascending: true })
+        .order(ID_COLUMNS[table] ?? "id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
       if (error) throw new Error(`${table}: ${error.message}`);
-      rows.push(...(data as Row[]));
+      rows.push(...(amountKind ? await withAmounts(amountKind, data as { id: string }[]) : (data as Row[])));
       if (!data || data.length < PAGE_SIZE) break;
     }
   }

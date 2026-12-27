@@ -63,6 +63,24 @@ export function isPdfBase64(content: unknown): content is string {
   }
 }
 
+// ~15MB of base64, well under Resend's 40MB request limit.
+const MAX_BASE64_LENGTH = 15 * 1024 * 1024;
+
+/**
+ * The document's PDF from a request: one real PDF, always named .pdf, so the
+ * slot can't carry an executable or HTML file dressed up as a document.
+ */
+export function pdfAttachments(attachments: unknown): { filename: string; content: string }[] {
+  if (!Array.isArray(attachments)) return [];
+  return attachments
+    .filter((a) => a && typeof a.filename === "string" && isPdfBase64(a.content) && a.content.length <= MAX_BASE64_LENGTH)
+    .slice(0, 1)
+    .map((a) => ({
+      filename: `${(a.filename.split(/[\\/]/).pop() || "").replace(/\.pdf$/i, "").replace(/[^\w .-]/g, "").replace(/^[.\s]+/, "").trim().slice(0, 80) || "document"}.pdf`,
+      content: a.content,
+    }));
+}
+
 /**
  * Records one send for the user and returns false once they've hit the daily
  * limit. Fails open if the quota RPC is unavailable so a missed migration

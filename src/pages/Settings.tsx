@@ -42,7 +42,9 @@ const defaultBranding: BrandingSettings = {
 
 export default function Settings() {
   const { user } = useAuth();
-  const { workspaceUserId, loading: workspaceLoading } = useWorkspaceUser();
+  const { workspaceUserId, role, loading: workspaceLoading } = useWorkspaceUser();
+  // The database only accepts branding changes from these two.
+  const canEditBranding = role === 'owner' || role === 'admin';
   const { toast } = useToast();
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -412,7 +414,7 @@ export default function Settings() {
               </div>
             </div>
 
-            <Button type="submit" disabled={savingBranding}>
+            <Button type="submit" disabled={savingBranding || !canEditBranding}>
               {savingBranding ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -422,6 +424,9 @@ export default function Settings() {
                 "Save Branding"
               )}
             </Button>
+            {!canEditBranding && (
+              <p className="text-xs text-muted-foreground">Only the workspace owner or an admin can change branding.</p>
+            )}
 
             {/* Portfolio Link & Slug */}
             {workspaceUserId && (() => {

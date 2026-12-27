@@ -24,6 +24,8 @@ export interface ProposalData {
   customerGoals: string;
   scopeOfWork: string;
   costBreakdown: string;
+  /** The viewer has no financial access, so costBreakdown is empty rather than unset. */
+  costsHidden?: boolean;
   validityDate: string;
   duration: string;
   createdAt: string;
@@ -227,7 +229,9 @@ const HTML_PLACEHOLDERS = new Set(['{{costing}}', '{{scopeOfWork}}', '{{customer
  * @param highlight - if true, wraps values in styled spans (for preview). If false, plain text (for PDF).
  */
 export function replacePlaceholders(content: string, data: ProposalData, highlight = true): string {
-  const { tableHtml, totalAmount } = buildCostTableHtml(data.costBreakdown);
+  const { tableHtml, totalAmount } = data.costsHidden
+    ? { tableHtml: '<p><em>Pricing hidden: you don\'t have financial access.</em></p>', totalAmount: '(hidden)' }
+    : buildCostTableHtml(data.costBreakdown);
 
   const proposalDate = data.createdAt
     ? format(new Date(data.createdAt), 'MMMM d, yyyy')

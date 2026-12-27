@@ -3,10 +3,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 
 export type WorkspaceRole = 'owner' | 'admin' | 'manager' | 'contributor' | 'viewer' | 'custom';
-export type PermissionModule = 'clients' | 'projects' | 'proposals' | 'contracts' | 'templates' | 'timesheets' | 'invoices' | 'notes';
+export type PermissionModule = 'leads' | 'clients' | 'projects' | 'proposals' | 'contracts' | 'templates' | 'timesheets' | 'invoices' | 'notes';
 export type PermissionAction = 'create' | 'read' | 'update' | 'delete';
 
-export const PERMISSION_MODULES: PermissionModule[] = ['clients', 'projects', 'proposals', 'contracts', 'templates', 'timesheets', 'invoices', 'notes'];
+export const PERMISSION_MODULES: PermissionModule[] = ['leads', 'clients', 'projects', 'proposals', 'contracts', 'templates', 'timesheets', 'invoices', 'notes'];
 export const PERMISSION_ACTIONS: PermissionAction[] = ['create', 'read', 'update', 'delete'];
 
 export type PermissionMatrix = Record<PermissionModule, Record<PermissionAction, boolean>>;

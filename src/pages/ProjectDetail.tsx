@@ -17,6 +17,7 @@ import { ProjectTimesheets } from '@/components/timesheets/ProjectTimesheets';
 import { ProjectNotes } from '@/components/notes/ProjectNotes';
 import { toast } from 'sonner';
 import { contractTypeLabel, projectTypeLabel } from '@/lib/labels';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
 
 const formatCurrency = (amount: number): string =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
@@ -74,10 +75,10 @@ export default function ProjectDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('proposals')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.proposals)
         .eq('project_id', id!);
       if (error) throw error;
-      return data;
+      return withAmounts('proposals', data);
     },
     enabled: !!id,
   });
@@ -87,10 +88,10 @@ export default function ProjectDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('contracts')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.contracts)
         .eq('project_id', id!);
       if (error) throw error;
-      return data;
+      return withAmounts('contracts', data);
     },
     enabled: !!id,
   });
@@ -100,10 +101,10 @@ export default function ProjectDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('invoices')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.invoices)
         .eq('project_id', id!);
       if (error) throw error;
-      return data;
+      return withAmounts('invoices', data);
     },
     enabled: !!id,
   });

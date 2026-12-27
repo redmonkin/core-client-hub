@@ -10,6 +10,8 @@ import {
   FileCode,
   ClipboardList,
   ListTodo,
+  CalendarCheck,
+  Target,
   ChevronLeft,
   LogOut,
   Settings,
@@ -21,6 +23,7 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -44,16 +47,40 @@ import clientraLogoLight from '@/assets/clientra-light.svg';
 import { NotificationsDropdown } from '@/components/notifications/NotificationsDropdown';
 import clientraLogoDark from '@/assets/clientra-dark.svg';
 
-const menuItems: { title: string; url: string; icon: typeof LayoutDashboard; module?: PermissionModule }[] = [
-  { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
-  { title: 'Briefs', url: '/briefs', icon: ClipboardList },
-  { title: 'Clients', url: '/clients', icon: Users, module: 'clients' },
-  { title: 'Projects', url: '/projects', icon: FolderKanban, module: 'projects' },
-  { title: 'Tasks', url: '/tasks', icon: ListTodo, module: 'timesheets' },
-  { title: 'Proposals', url: '/proposals', icon: FileText, module: 'proposals' },
-  { title: 'Contracts', url: '/contracts', icon: FileSignature, module: 'contracts' },
-  { title: 'Accounts', url: '/accounts', icon: Receipt, module: 'invoices' },
-  { title: 'Templates', url: '/templates', icon: FileCode, module: 'templates' },
+type MenuItem = { title: string; url: string; icon: typeof LayoutDashboard; module?: PermissionModule };
+
+const menuGroups: { label?: string; items: MenuItem[] }[] = [
+  {
+    items: [
+      { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
+      { title: 'Briefs', url: '/briefs', icon: ClipboardList },
+      { title: 'Clients', url: '/clients', icon: Users, module: 'clients' },
+    ],
+  },
+  {
+    label: 'Win work',
+    items: [
+      { title: 'Leads', url: '/leads', icon: Target, module: 'leads' },
+      { title: 'Proposals', url: '/proposals', icon: FileText, module: 'proposals' },
+      { title: 'Contracts', url: '/contracts', icon: FileSignature, module: 'contracts' },
+    ],
+  },
+  {
+    label: 'Do the work',
+    items: [
+      { title: 'Projects', url: '/projects', icon: FolderKanban, module: 'projects' },
+      { title: 'AMCs', url: '/amcs', icon: CalendarCheck, module: 'contracts' },
+      { title: 'Tasks', url: '/tasks', icon: ListTodo, module: 'timesheets' },
+    ],
+  },
+  {
+    label: 'Get paid',
+    items: [{ title: 'Accounts', url: '/accounts', icon: Receipt, module: 'invoices' }],
+  },
+  {
+    label: 'Set up',
+    items: [{ title: 'Templates', url: '/templates', icon: FileCode, module: 'templates' }],
+  },
 ];
 
 export function AppSidebar() {
@@ -72,9 +99,12 @@ export function AppSidebar() {
   // While the permission matrix is still loading, only show module-independent
   // items (Dashboard/Briefs) rather than flashing every nav item via a
   // fail-open default.
-  const visibleMenuItems = permLoading
-    ? menuItems.filter((item) => !item.module)
-    : menuItems.filter((item) => !item.module || can(item.module, 'read'));
+  const visibleGroups = menuGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !item.module || (!permLoading && can(item.module, 'read'))),
+    }))
+    .filter((group) => group.items.length > 0);
 
   const handleSignOut = async () => {
     await signOut();
@@ -129,11 +159,13 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
 
-      <SidebarContent className={cn("py-4", collapsed ? "px-1" : "px-3")}>
-        <SidebarGroup>
+      <SidebarContent className={cn("gap-0 py-2", collapsed ? "px-1" : "px-3")}>
+        {visibleGroups.map((group, index) => (
+        <SidebarGroup key={group.label ?? index} className="py-1.5">
+          {group.label && <SidebarGroupLabel className="px-3">{group.label}</SidebarGroupLabel>}
           <SidebarGroupContent>
-            <SidebarMenu className="space-y-1">
-              {visibleMenuItems.map((item) => {
+            <SidebarMenu className="space-y-0.5">
+              {group.items.map((item) => {
                 const isActive = item.url === '/dashboard' 
                   ? location.pathname === '/dashboard'
                   : location.pathname.startsWith(item.url);
@@ -169,6 +201,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        ))}
       </SidebarContent>
 
       <SidebarFooter className="mt-auto border-t border-sidebar-border p-3">

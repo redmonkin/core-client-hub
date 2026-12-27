@@ -31,6 +31,8 @@ import {
 import { TablePagination } from '@/components/shared/TablePagination';
 import { usePagination, DEFAULT_PAGE_SIZE } from '@/hooks/usePagination';
 import { toast } from 'sonner';
+import { DOCUMENT_COLUMNS, withAmounts } from '@/lib/document-amounts';
+import { HiddenAmountsNote } from '@/components/shared/HiddenAmountsNote';
 
 const PAYMENT_TERMS = [
   { value: 'net15', label: 'Net 15' },
@@ -105,7 +107,7 @@ const emptyForm: ScheduleFormState = {
 };
 
 export function RecurringInvoices({ clients, projects }: RecurringInvoicesProps) {
-  const { workspaceUserId } = useWorkspaceUser();
+  const { workspaceUserId, canViewFinancials } = useWorkspaceUser();
   const queryClient = useQueryClient();
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -118,10 +120,10 @@ export function RecurringInvoices({ clients, projects }: RecurringInvoicesProps)
     queryFn: async () => {
       const { data, error } = await supabase
         .from('recurring_invoices')
-        .select('*')
+        .select(DOCUMENT_COLUMNS.recurring_invoices)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return data;
+      return withAmounts('recurring_invoices', data);
     },
     enabled: !!workspaceUserId,
   });
@@ -498,10 +500,12 @@ export function RecurringInvoices({ clients, projects }: RecurringInvoicesProps)
 
             <div className="space-y-2">
               <Label>Line Items</Label>
-              <InvoiceLineItems
-                value={form.cost_breakdown}
-                onChange={(v) => setForm((prev) => ({ ...prev, cost_breakdown: v }))}
-              />
+              {editingId && !canViewFinancials ? <HiddenAmountsNote /> : (
+                <InvoiceLineItems
+                  value={form.cost_breakdown}
+                  onChange={(v) => setForm((prev) => ({ ...prev, cost_breakdown: v }))}
+                />
+              )}
             </div>
 
             <div className="space-y-2">

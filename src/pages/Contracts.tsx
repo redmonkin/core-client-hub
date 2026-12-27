@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Search, FileSignature, MoreHorizontal, Calendar, Loader2, Pencil, Trash2, Eye, Copy, Send, LinkIcon, Users, FileText, RefreshCw, AlertTriangle, Ban } from "lucide-react";
 import { format, differenceInDays, differenceInCalendarDays } from "date-fns";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -47,7 +47,7 @@ import {
 import { ContractFormDialog } from "@/components/contracts/ContractFormDialog";
 import { ProposalPreviewDialog } from "@/components/proposals/ProposalPreviewDialog";
 import { ProposalData, buildDisplayTemplate } from "@/lib/proposal-utils";
-import { contractPdfAttachment } from "@/lib/contract-pdf";
+import { documentPdfAttachment, fetchPdfBranding, uploadedContractAttachment } from "@/lib/document-pdf";
 import { useTemplates, Template } from "@/hooks/useTemplates";
 import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
@@ -59,6 +59,9 @@ import { ContractStatus } from "@/lib/types";
 import { getOrCreateContractPortalAccess, regenerateContractPortalAccess } from "@/lib/contract-portal-access";
 import { contractTitle, contractTypeLabel, renewalLabel } from '@/lib/labels';
 import { getContractExpiryInfo } from "@/lib/contract-alerts";
+import { renewalStart } from "@/lib/amc";
+import { saveAmcTerms } from "@/hooks/useAmcs";
+import { DOCUMENT_COLUMNS, amountsForSending, withAmounts } from '@/lib/document-amounts';
 
 // "Aug 24 – Oct 28, 2026", but "Oct 28, 2026 – Oct 28, 2027" when the years differ.
 const formatDateRange = (start: Date, end: Date) =>
@@ -100,6 +103,8 @@ type ContractFormData = {
   file_url?: string;
   file_name?: string;
   file_type?: string;
+  included_hours?: string;
+  extra_hour_rate?: string;
 };
 
 function computeValueFromCostBreakdown(costBreakdown: string | null): number {
@@ -166,9 +171,9 @@ export default function Contracts() {
   const { data: contracts = [], isLoading: contractsLoading } = useQuery({
     queryKey: ["contracts"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("contracts").select("*").order("created_at", { ascending: false });
+      const { data, error } = await supabase.from("contracts").select(DOCUMENT_COLUMNS.contracts).order("created_at", { ascending: false });
       if (error) throw error;
-      return data as Contract[];
+      return (await withAmounts("contracts", data)) as Contract[];
     },
   });
 
@@ -228,9 +233,19 @@ export default function Contracts() {
           file_name: contractData.file_name || null,
           file_type: contractData.file_type || null,
         } as any)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
+      if (contractData.contract_type === 'amc' && (contractData.included_hours || contractData.extra_hour_rate)) {
+        // The contract exists by now, so a failure here must not look like
+        // nothing was saved: a retry would create a second contract.
+        await saveAmcTerms(
+          data.id,
+          workspaceUserId!,
+          { included_hours: contractData.included_hours ?? '', extra_hour_rate: contractData.extra_hour_rate ?? '' },
+          canViewFinancials,
+        ).catch(() => toast.error("The contract was created, but its AMC hours weren't saved. Add them on the contract's page."));
+      }
       return data;
     },
     onSuccess: async (data, variables) => {
@@ -274,7 +289,7 @@ export default function Contracts() {
           file_type: contractData.file_type || null,
         } as any)
         .eq("id", id)
-        .select()
+        .select('id')
         .single();
       if (error) throw error;
       return data;
@@ -400,6 +415,7 @@ export default function Contracts() {
       customerGoals: '',
       scopeOfWork: contract.scope_of_work || '',
       costBreakdown: contract.cost_breakdown || '',
+      costsHidden: !canViewFinancials,
       validityDate: contract.end_date || '',
       duration: '',
       createdAt: contract.start_date || new Date().toISOString(),
@@ -442,6 +458,57 @@ export default function Contracts() {
 
   // Duplicate state
   const [duplicateInitialData, setDuplicateInitialData] = useState<ContractFormData | undefined>(undefined);
+
+  // ?new=amc opens a blank AMC; ?renew=<id> drafts the next term of an AMC.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const newParam = searchParams.get('new');
+  const renewParam = searchParams.get('renew');
+  useEffect(() => {
+    if (!workspaceUserId || (newParam !== 'amc' && !renewParam)) return;
+    let cancelled = false;
+    (async () => {
+      if (renewParam) {
+        const { data } = await supabase
+          .from('contracts')
+          .select(`${DOCUMENT_COLUMNS.contracts}, amc_terms(included_hours), amc_rates(extra_hour_rate)`)
+          .eq('id', renewParam)
+          .maybeSingle();
+        const old = data as unknown as (Contract & {
+          amc_terms: { included_hours: number } | null;
+          amc_rates: { extra_hour_rate: number } | null;
+        }) | null;
+        const amounts = old ? await withAmounts('contracts', [old]).catch(() => null) : null;
+        if (cancelled) return;
+        if (!old || !amounts) {
+          toast.error("Couldn't open that contract");
+        } else {
+          setDuplicateInitialData({
+            client_id: old.client_id,
+            project_id: old.project_id || '',
+            contract_type: old.contract_type,
+            start_date: renewalStart(old),
+            end_date: '',
+            renewal_frequency: old.renewal_frequency,
+            status: 'draft',
+            scope_of_work: old.scope_of_work || '',
+            cost_breakdown: amounts[0].cost_breakdown || '',
+            template_id: old.template_id || '',
+            included_hours: old.amc_terms?.included_hours?.toString() ?? '',
+            extra_hour_rate: old.amc_rates?.extra_hour_rate?.toString() ?? '',
+          });
+          setIsDialogOpen(true);
+        }
+      } else {
+        setDuplicateInitialData({
+          client_id: '', project_id: '', contract_type: 'amc', start_date: '', end_date: '',
+          renewal_frequency: '1-year', status: 'draft', scope_of_work: '', cost_breakdown: '',
+        });
+        setIsDialogOpen(true);
+      }
+      setSearchParams({}, { replace: true });
+    })();
+    return () => { cancelled = true; };
+  }, [newParam, renewParam, workspaceUserId, setSearchParams]);
 
   const handleDuplicateContract = (contract: Contract) => {
     setDuplicateInitialData({
@@ -497,6 +564,23 @@ export default function Contracts() {
 
     setIsSending(true);
     try {
+      // The contract as the client will see it, made before anything else so a
+      // failure stops the email and leaves the current portal link alone.
+      const amounts = await amountsForSending('contracts', selectedContract.id);
+      const { branding: brandingData, letterhead } = await fetchPdfBranding(workspaceUserId);
+      const contractTemplates = templates.filter(t => t.type === 'contract');
+      const liveTemplate = selectedContract.template_id
+        ? contractTemplates.find((template) => template.id === selectedContract.template_id)
+        : contractTemplates[0];
+      const pdfAttachment = selectedContract.is_external && selectedContract.file_url
+        ? await uploadedContractAttachment(selectedContract.file_url, selectedContract.file_name)
+        : await documentPdfAttachment(
+            'contract',
+            buildDisplayTemplate(selectedContract.content, liveTemplate || contractTemplates[0])?.content,
+            { ...buildContractPreviewData(selectedContract), costBreakdown: amounts.cost_breakdown || '' },
+            letterhead,
+          );
+
       // Reuse existing portal link by default; regenerate only if user opted in
       const portal = regenerateBeforeSend
         ? await regenerateContractPortalAccess(selectedContract.id, window.location.origin)
@@ -504,34 +588,15 @@ export default function Contracts() {
       const portalLink = portal.link;
       const password = portal.password; // null when reusing existing token
 
-      const { data: brandingData } = await supabase
-        .from('branding_settings')
-        .select('support_email, company_name, company_logo_url, primary_color, website_url')
-        .eq('user_id', user?.id)
-        .maybeSingle();
-
-
-
       const formatCurrency = (amount: number): string => {
         return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);
       };
-
-      // The contract as the client will see it, so they have a copy on file.
-      const contractTemplates = templates.filter(t => t.type === 'contract');
-      const liveTemplate = selectedContract.template_id
-        ? contractTemplates.find((template) => template.id === selectedContract.template_id)
-        : contractTemplates[0];
-      const pdfAttachment = await contractPdfAttachment(
-        buildDisplayTemplate(selectedContract.content, liveTemplate || contractTemplates[0])?.content,
-        buildContractPreviewData(selectedContract),
-        { companyName: brandingData?.company_name, logoUrl: brandingData?.company_logo_url, primaryColor: brandingData?.primary_color, website: brandingData?.website_url, email: brandingData?.support_email },
-      );
 
       const { error } = await supabase.functions.invoke('send-notification-email', {
         body: {
           type: 'contract_sent',
           recipientEmail: clientEmail,
-          attachments: pdfAttachment ? [pdfAttachment] : undefined,
+          attachments: [pdfAttachment],
           recipientName: clientName,
           data: {
             contractId: selectedContract.id,
@@ -539,7 +604,7 @@ export default function Contracts() {
             contractType: selectedContract.contract_type,
             startDate: selectedContract.start_date,
             endDate: selectedContract.end_date,
-            totalAmount: selectedContract.value ? formatCurrency(selectedContract.value) : null,
+            totalAmount: Number(amounts.value) ? formatCurrency(Number(amounts.value)) : null,
             renewalFrequency: renewalLabel(selectedContract.renewal_frequency),
             senderName: user?.user_metadata?.full_name || 'Your Team',
             senderCompany: brandingData?.company_name || null,

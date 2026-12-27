@@ -14,6 +14,58 @@ export type Database = {
   }
   public: {
     Tables: {
+      amc_rates: {
+        Row: {
+          contract_id: string
+          extra_hour_rate: number
+          user_id: string
+        }
+        Insert: {
+          contract_id: string
+          extra_hour_rate: number
+          user_id: string
+        }
+        Update: {
+          contract_id?: string
+          extra_hour_rate?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amc_rates_contract_id_fkey"
+            columns: ["contract_id"]
+            isOneToOne: true
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      amc_terms: {
+        Row: {
+          contract_id: string
+          included_hours: number
+          user_id: string
+        }
+        Insert: {
+          contract_id: string
+          included_hours: number
+          user_id: string
+        }
+        Update: {
+          contract_id?: string
+          included_hours?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amc_terms_contract_id_fkey"
+            columns: ["contract_id"]
+            isOneToOne: true
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       branding_settings: {
         Row: {
           accent_color: string | null
@@ -844,6 +896,160 @@ export type Database = {
           },
         ]
       }
+      lead_activities: {
+        Row: {
+          author_id: string | null
+          content: string
+          created_at: string
+          id: string
+          kind: string
+          lead_id: string
+          user_id: string
+        }
+        Insert: {
+          author_id?: string | null
+          content: string
+          created_at?: string
+          id?: string
+          kind: string
+          lead_id: string
+          user_id: string
+        }
+        Update: {
+          author_id?: string | null
+          content?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          lead_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_activities_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lead_amounts: {
+        Row: {
+          expected_value: number
+          lead_id: string
+          user_id: string
+        }
+        Insert: {
+          expected_value?: number
+          lead_id: string
+          user_id: string
+        }
+        Update: {
+          expected_value?: number
+          lead_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_amounts_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: true
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      leads: {
+        Row: {
+          client_id: string | null
+          company_name: string | null
+          contact_name: string
+          created_at: string
+          details: string | null
+          email: string | null
+          file_name: string | null
+          file_type: string | null
+          file_url: string | null
+          id: string
+          lost_reason: string | null
+          next_step: string | null
+          next_step_date: string | null
+          phone: string | null
+          project_id: string | null
+          project_type: string
+          source: string
+          stage: string
+          stage_changed_at: string
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          client_id?: string | null
+          company_name?: string | null
+          contact_name: string
+          created_at?: string
+          details?: string | null
+          email?: string | null
+          file_name?: string | null
+          file_type?: string | null
+          file_url?: string | null
+          id?: string
+          lost_reason?: string | null
+          next_step?: string | null
+          next_step_date?: string | null
+          phone?: string | null
+          project_id?: string | null
+          project_type?: string
+          source?: string
+          stage?: string
+          stage_changed_at?: string
+          title: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          client_id?: string | null
+          company_name?: string | null
+          contact_name?: string
+          created_at?: string
+          details?: string | null
+          email?: string | null
+          file_name?: string | null
+          file_type?: string | null
+          file_url?: string | null
+          id?: string
+          lost_reason?: string | null
+          next_step?: string | null
+          next_step_date?: string | null
+          phone?: string | null
+          project_id?: string | null
+          project_type?: string
+          source?: string
+          stage?: string
+          stage_changed_at?: string
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leads_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leads_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notification_preferences: {
         Row: {
           comment_added: boolean
@@ -1153,6 +1359,7 @@ export type Database = {
           customer_goals: string | null
           duration: string | null
           id: string
+          lead_id: string | null
           project_id: string | null
           scope_of_work: string | null
           status: string
@@ -1170,6 +1377,7 @@ export type Database = {
           customer_goals?: string | null
           duration?: string | null
           id?: string
+          lead_id?: string | null
           project_id?: string | null
           scope_of_work?: string | null
           status?: string
@@ -1187,6 +1395,7 @@ export type Database = {
           customer_goals?: string | null
           duration?: string | null
           id?: string
+          lead_id?: string | null
           project_id?: string | null
           scope_of_work?: string | null
           status?: string
@@ -1551,11 +1760,13 @@ export type Database = {
       timesheets: {
         Row: {
           assignee_user_id: string | null
+          billing: string
           created_at: string
           date: string
           due_date: string | null
           duration: number | null
           id: string
+          invoice_id: string | null
           notes: string | null
           owner: string
           project_id: string | null
@@ -1566,11 +1777,13 @@ export type Database = {
         }
         Insert: {
           assignee_user_id?: string | null
+          billing?: string
           created_at?: string
           date?: string
           due_date?: string | null
           duration?: number | null
           id?: string
+          invoice_id?: string | null
           notes?: string | null
           owner: string
           project_id?: string | null
@@ -1581,11 +1794,13 @@ export type Database = {
         }
         Update: {
           assignee_user_id?: string | null
+          billing?: string
           created_at?: string
           date?: string
           due_date?: string | null
           duration?: number | null
           id?: string
+          invoice_id?: string | null
           notes?: string | null
           owner?: string
           project_id?: string | null
@@ -1595,6 +1810,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "timesheets_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "timesheets_project_id_fkey"
             columns: ["project_id"]
@@ -1767,6 +1989,29 @@ export type Database = {
         Args: { _owner_id: string; _user_id: string }
         Returns: boolean
       }
+      convert_lead: {
+        Args: { _lead_id: string; _project_name?: string; _win: boolean }
+        Returns: {
+          client_id: string
+          project_id: string | null
+        }[]
+      }
+      create_extra_hours_invoice: {
+        Args: {
+          _client_id: string
+          _contract_id: string
+          _cost_breakdown: string
+          _due_date: string
+          _invoice_number?: string
+          _issued_date: string
+          _notes: string
+          _payment_terms: string
+          _project_id: string
+          _task_ids: string[]
+          _total_amount: number
+        }
+        Returns: string
+      }
       create_invoice: {
         Args: {
           _client_id: string
@@ -1788,6 +2033,14 @@ export type Database = {
       }
       get_accessible_user_ids: { Args: { _user_id: string }; Returns: string[] }
       free_signups_open: { Args: never; Returns: boolean }
+      get_document_amounts: {
+        Args: { _ids: string[]; _kind: string }
+        Returns: {
+          cost_breakdown: string | null
+          id: string
+          value: number | null
+        }[]
+      }
       get_owner_id: { Args: { _user_id: string }; Returns: string }
       get_team_roster: {
         Args: never
@@ -1795,6 +2048,18 @@ export type Database = {
           email: string
           full_name: string
           user_id: string
+        }[]
+      }
+      get_sending_amounts: {
+        Args: { _id: string; _kind: string }
+        Returns: {
+          amount_paid: number | null
+          cost_breakdown: string | null
+          last_payment_date: string | null
+          payment_count: number
+          tax_deducted: number | null
+          total_amount: number | null
+          value: number | null
         }[]
       }
       get_workspace_role: {

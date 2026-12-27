@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { emailFrom } from "../_shared/email.ts";
-import { appLinkOrNull, claimEmailQuota, isPdfBase64, sanitizeCcEmails } from "../_shared/email-guard.ts";
+import { appLinkOrNull, claimEmailQuota, pdfAttachments, sanitizeCcEmails } from "../_shared/email-guard.ts";
 import { senderBrand } from "../_shared/email-template.ts";
 import {
   contractEmail,
@@ -289,22 +289,16 @@ const handler = async (req: Request): Promise<Response> => {
 
     // The document's PDF rides along on contract, invoice and payment-receipt
     // emails only, so a caller can't smuggle arbitrary attachments through an
-    // unrelated notification. Base64 content is capped at ~15MB (well under
-    // Resend's 40MB request limit) as a defensive bound, not an expected
-    // real-world size for a document PDF.
+    // unrelated notification.
     const ATTACHMENT_TYPES = new Set(["contract_created", "contract_sent", "invoice_sent", "invoice_overdue", "invoice_paid"]);
-    const MAX_BASE64_LENGTH = 15 * 1024 * 1024;
-    // Only real PDFs, always named .pdf, so the slot can't carry an
-    // executable or HTML file dressed up as a document.
-    const validAttachments = ATTACHMENT_TYPES.has(type) && Array.isArray(attachments)
-      ? attachments
-          .filter((a) => a && typeof a.filename === "string" && isPdfBase64(a.content) && a.content.length <= MAX_BASE64_LENGTH)
-          .slice(0, 1)
-          .map((a) => ({
-            filename: `${(a.filename.split(/[\\/]/).pop() || "").replace(/\.pdf$/i, "").replace(/[^\w .-]/g, "").replace(/^[.\s]+/, "").trim().slice(0, 80) || "document"}.pdf`,
-            content: a.content,
-          }))
-      : [];
+    const validAttachments = ATTACHMENT_TYPES.has(type) ? pdfAttachments(attachments) : [];
+    // Clients rely on the attachment: better no email than one missing it.
+    if (ATTACHMENT_TYPES.has(type) && Array.isArray(attachments) && attachments.length > 0 && validAttachments.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "The PDF could not be attached (it may be larger than 11 MB), so the email was not sent" }),
+        { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
+      );
+    }
 
     let emailContent: Email;
     if (type === "contract_created" || type === "contract_sent") {
